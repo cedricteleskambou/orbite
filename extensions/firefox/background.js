@@ -5,6 +5,7 @@
 const api = globalThis.browser ?? globalThis.chrome;
 const HOST = "io.orbite.bridge";
 const BEAT_MS = 1000;
+const POLICY_TTL_MS = 90000;
 const BLOCKED_PAGE = api.runtime.getURL("blocked.html");
 
 let port = null;
@@ -14,8 +15,88 @@ let beat = null;
 let agentName = null;
 let instanceId = null;
 let focusedWindow = api.windows.WINDOW_ID_NONE;
+let policy = null;
+let policyAt = 0;
 const strictTabs = new Set();
 const lastRedirect = new Map(); // tabId -> horodatage, évite toute boucle
+
+function hostnameOf(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (u.username || u.password) return "";
+    return u.hostname.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function videoId(url) {
+  try {
+    const u = new URL(url);
+    const h = hostnameOf(url);
+    if (h === "youtu.be") return u.pathname.replace(/^\/|\/$/g, "");
+    if ((h === "youtube.com" || h === "m.youtube.com") && u.pathname === "/watch")
+      return u.searchParams.get("v") || "";
+  } catch {}
+  return "";
+}
+
+function allowsRule(rule, url) {
+  if (typeof rule !== "string" || !rule) return false;
+  const h = hostnameOf(url);
+  if (!h) return false;
+  if (!rule.includes("://")) {
+    const exact = rule.startsWith("=");
+    const raw = (exact ? rule.slice(1) : rule)
+      .toLowerCase()
+      .replace(/\.$/, "")
+      .replace(/^www\./, "");
+    if (!raw) return false;
+    return exact ? h === raw : h === raw || h.endsWith("." + raw);
+  }
+  try {
+    if (rule.endsWith("*")) {
+      const a = new URL(rule.slice(0, -1));
+      const b = new URL(url);
+      return (
+        a.protocol === b.protocol &&
+        hostnameOf(a.href) === h &&
+        a.port === b.port &&
+        (b.pathname || "/").startsWith(a.pathname || "/")
+      );
+    }
+    const v = videoId(rule);
+    if (v) return v === videoId(url);
+    const a = new URL(rule);
+    const b = new URL(url);
+    return (
+      a.protocol === b.protocol &&
+      a.hostname === b.hostname &&
+      a.port === b.port &&
+      (a.pathname || "/") === (b.pathname || "/") &&
+      a.search === b.search &&
+      a.hash === b.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function localCheck(url) {
+  if (!policy || Date.now() - policyAt > POLICY_TTL_MS) return "";
+  if (!/^https?:/.test(url || "")) return "";
+  for (const item of policy.blocked_sites || []) {
+    if (!allowsRule(item.rule, url)) continue;
+    if ((item.exclude || []).some((ex) => allowsRule(ex, url))) continue;
+    return item.reason || "Bloqué par Orbite";
+  }
+  if (policy.session && policy.mode === "strict") {
+    const allowed = policy.allowed_sites || [];
+    if (!allowed.some((r) => allowsRule(r, url))) return "Hors de la tâche";
+  }
+  return "";
+}
 
 async function agent() {
   if (agentName) return agentName;
@@ -64,6 +145,8 @@ function connect() {
     port = null;
     pending = null;
     queue = [];
+    policy = null;
+    policyAt = 0;
     void api.runtime.lastError;
     for (const id of strictTabs) setStrict(id, false);
   });
@@ -93,6 +176,10 @@ async function send(payload, tabId, url) {
 function onReply(msg) {
   const ctx = queue.shift() ?? null;
   if (ctx && ctx === pending) pending = null;
+  if (msg && msg.policy && typeof msg.policy === "object") {
+    policy = msg.policy;
+    policyAt = Date.now();
+  }
   if (ctx && Date.now() - ctx.at > 3000) return; // réponse périmée
   if (!ctx || !msg || msg.offline || msg.error) {
     if (ctx) setStrict(ctx.tabId, false);
@@ -103,18 +190,23 @@ function onReply(msg) {
 }
 
 // Lien initial gardé en mémoire seulement, par onglet ; jamais dans l'adresse.
-const blockedLinks = new Map(); // tabId -> { url, reason }
+const blockedLinks = new Map(); // tabId -> { url, reason, task, until, paused }
 
 async function block(tabId, url, reason) {
   const now = Date.now();
-  if (now - (lastRedirect.get(tabId) ?? 0) < 1500) return;
-  // Revérifie l'onglet : il a pu naviguer ailleurs depuis la demande.
+  if (now - (lastRedirect.get(tabId) ?? 0) < 1200) return;
+  // Revérifie l'onglet : tolère les redirections SPA sur le même hôte (ex. x.com -> x.com/home).
   const tab = await api.tabs.get(tabId).catch(() => null);
-  if (!tab || tab.url !== url || !/^https?:/.test(url)) return;
+  const cur = tab?.url || "";
+  if (!tab || !/^https?:/.test(cur)) return;
+  if (cur !== url && hostnameOf(cur) !== hostnameOf(url)) return;
   lastRedirect.set(tabId, now);
   blockedLinks.set(tabId, {
-    url,
+    url: cur,
     reason: typeof reason === "string" ? reason : "",
+    task: policy?.task || "",
+    until: policy?.until || 0,
+    paused: Boolean(policy?.paused),
   });
   api.tabs
     .update(tabId, { url: BLOCKED_PAGE })
@@ -154,6 +246,14 @@ async function report() {
     send({ url: "", focused: true });
     return;
   }
+  if (/^https?:/.test(url)) {
+    const fast = localCheck(url);
+    if (fast) {
+      block(tab.id, url, fast);
+      send({ url, focused: true });
+      return;
+    }
+  }
   send({ url: /^https?:/.test(url) ? url : "", focused: true }, tab.id, url);
 }
 
@@ -163,10 +263,11 @@ function start() {
 }
 
 function stop() {
-  if (!beat) return;
-  clearInterval(beat);
-  beat = null;
-  // Dernier signal : le navigateur n'a plus le focus.
+  if (beat) {
+    clearInterval(beat);
+    beat = null;
+  }
+  // Dernier signal : le navigateur n'a plus le focus, mais le pont reste déclaré actif.
   send({ url: "", focused: false });
 }
 
@@ -175,7 +276,12 @@ async function syncFocus() {
   focusedWindow =
     win?.focused && !win.incognito ? win.id : api.windows.WINDOW_ID_NONE;
   if (win?.focused && win.incognito) send({ hidden: true });
-  focusedWindow === api.windows.WINDOW_ID_NONE ? stop() : start();
+  if (focusedWindow === api.windows.WINDOW_ID_NONE) {
+    stop();
+    send({ hello: true });
+  } else {
+    start();
+  }
 }
 
 api.windows.onFocusChanged.addListener((id) => {
@@ -187,17 +293,41 @@ api.windows.onFocusChanged.addListener((id) => {
   syncFocus();
 });
 
-api.tabs.onActivated.addListener(() => beat && report());
+api.tabs.onActivated.addListener(async ({ tabId, windowId }) => {
+  if (windowId !== focusedWindow) return;
+  const tab = await api.tabs.get(tabId).catch(() => null);
+  if (tab?.url && /^https?:/.test(tab.url)) {
+    const fast = localCheck(tab.url);
+    if (fast) block(tabId, tab.url, fast);
+  }
+  if (beat) {
+    pending = null;
+    report();
+  }
+});
+
 api.tabs.onUpdated.addListener((tabId, info, tab) => {
   // Toute navigation hors de la page bloquée purge le lien mémorisé.
   if (info.url && info.url.split(/[?#]/)[0] !== BLOCKED_PAGE)
     blockedLinks.delete(tabId);
+  // Blocage instantané avant peinture dès qu'une URL interdite commence à charger.
+  if (info.url && /^https?:/.test(info.url) && !tab.incognito) {
+    const fast = localCheck(info.url);
+    if (fast) {
+      block(tabId, info.url, fast);
+      if (tab.active && tab.windowId === focusedWindow) {
+        send({ url: info.url, focused: true });
+      }
+      return;
+    }
+  }
   // Couvre la navigation dynamique (YouTube modifie l'URL sans recharger).
   if (info.url && tab.active && tab.windowId === focusedWindow) {
     pending = null;
     report();
   }
 });
+
 api.tabs.onRemoved.addListener((tabId) => {
   strictTabs.delete(tabId);
   lastRedirect.delete(tabId);
@@ -217,12 +347,22 @@ api.runtime.onMessage.addListener((msg, sender, respond) => {
     const entry = isBlockedPage(sender)
       ? blockedLinks.get(sender.tab.id)
       : null;
-    respond(entry ? { url: entry.url, reason: entry.reason } : null);
+    respond(
+      entry
+        ? {
+            url: entry.url,
+            reason: entry.reason,
+            task: entry.task || policy?.task || "",
+            until: entry.until || policy?.until || 0,
+            paused: Boolean(entry.paused || policy?.paused),
+          }
+        : null,
+    );
   }
   return false;
 });
 
-// Réveil périodique si le service worker a été suspendu.
+// Réveil périodique si le service worker a été suspendu (rafraîchit aussi le pont et la politique).
 api.alarms.create("orbite-wake", { periodInMinutes: 0.5 });
 api.alarms.onAlarm.addListener(syncFocus);
 api.runtime.onStartup.addListener(syncFocus);

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import time
@@ -19,6 +20,20 @@ SOCK = RUNTIME / "control"
 SCHEME = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
 RESTORE_TRIES = 3
 RESTORE_DELAY = 5
+BRIDGE_TTL = 90
+FOCUS_GRACE = 1.5
+
+SYSTEM_EXEMPT = {
+    "xdg-desktop-portal-gtk",
+    "xdg-desktop-portal-hyprland",
+    "xdg-desktop-portal-kde",
+    "org.freedesktop.impl.portal.desktop.gtk",
+    "polkit-gnome-authentication-agent-1",
+    "hyprpolkitagent",
+    "walker",
+    "wofi",
+    "rofi",
+}
 
 
 def setup():
@@ -49,10 +64,58 @@ def pids(p):
     return tuple(x for x in raw[:8] if isinstance(x, int) and not isinstance(x, bool) and x > 1)
 
 
+def hypr_socket(name=".socket.sock"):
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig:
+        cand = RUNTIME.parent / "hypr" / sig / name
+        if cand.is_socket():
+            return cand
+    if "HYPRLAND_INSTANCE_SIGNATURE" in os.environ and not sig:
+        return None
+    base = RUNTIME.parent / "hypr"
+    if not base.is_dir():
+        return None
+    found = []
+    try:
+        for entry in base.iterdir():
+            cand = entry / name
+            if cand.is_socket():
+                try:
+                    found.append((cand.stat().st_mtime, cand))
+                except OSError:
+                    pass
+    except OSError:
+        return None
+    return max(found)[1] if found else None
+
+
+def hypr_available():
+    return bool(hypr_socket(".socket.sock"))
+
+
+def wayland_display():
+    val = os.environ.get("WAYLAND_DISPLAY")
+    if val:
+        return val
+    if "WAYLAND_DISPLAY" in os.environ:
+        return ""
+    found = []
+    try:
+        for entry in RUNTIME.parent.iterdir():
+            if re.fullmatch(r"wayland-\d+", entry.name) and entry.is_socket():
+                try:
+                    found.append((entry.stat().st_mtime, entry.name))
+                except OSError:
+                    pass
+    except OSError:
+        return ""
+    return max(found)[1] if found else ""
+
+
 def hypr(query):
-    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+    path = hypr_socket(".socket.sock")
+    if not path:
         return {}
-    path = RUNTIME.parent / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"] / ".socket.sock"
     try:
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(0.4)
@@ -64,17 +127,42 @@ def hypr(query):
         return {}
 
 
-def command(*args):
+def command(*args, env=None):
     try:
         return subprocess.run(
-            args, capture_output=True, timeout=2, text=True, check=True
+            args, capture_output=True, timeout=2, text=True, check=True, env=env
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
 
 
+def omarchy_shell(*args):
+    exe = shutil.which("omarchy-shell")
+    if not exe and Path("/usr/share/omarchy/bin/omarchy-shell").is_file():
+        exe = "/usr/share/omarchy/bin/omarchy-shell"
+    if not exe:
+        return ""
+    env = os.environ.copy()
+    if not env.get("OMARCHY_PATH") and Path("/usr/share/omarchy").is_dir():
+        env["OMARCHY_PATH"] = "/usr/share/omarchy"
+    wd = wayland_display()
+    if wd:
+        env["WAYLAND_DISPLAY"] = wd
+    return command(exe, *args, env=env)
+
+
 def dispatch(code):
     # Only constant Lua templates, validated addresses and numeric workspace IDs.
+    path = hypr_socket(".socket.sock")
+    if path:
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(0.4)
+                s.connect(str(path))
+                s.sendall(("eval hl.dispatch(hl.dsp." + code + ")").encode())
+                return s.recv(4096).decode(errors="replace").strip()
+        except OSError:
+            pass
     return command("hyprctl", "eval", "hl.dispatch(hl.dsp." + code + ")")
 
 
@@ -115,12 +203,21 @@ def is_self(w):
     )
 
 
+def is_exempt(w):
+    return is_self(w) or w.get("class", "").lower() in SYSTEM_EXEMPT
+
+
 def launcher(mode="show"):
+    env = os.environ.copy()
+    wd = wayland_display()
+    if wd:
+        env["WAYLAND_DISPLAY"] = wd
     subprocess.Popen(
         [str(ROOT / "bin/orbite"), mode],
         start_new_session=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        env=env,
     )
 
 
@@ -128,17 +225,100 @@ class Desktop:
     def __init__(self, engine):
         self.e = engine
         self.tabs = {}
+        self.bridges = {}
+        self.hidden_tabs = {}
         self.active = {}
         self.last_raise = 0
         self.last_status = None
         self.idler = None
         self.idle = False
         self.warning = ""
-        if (ROOT / "build/orbite-idle").exists() and os.getenv("WAYLAND_DISPLAY"):
-            self.idler = subprocess.Popen(
-                [str(ROOT / "build/orbite-idle")], stdout=subprocess.PIPE
-            )
-            os.set_blocking(self.idler.stdout.fileno(), False)
+        self.event_sock = None
+        self._event_buf = b""
+        self._last_probe = time.monotonic()
+        self.last_win_key = ("", 0)
+        self.last_win_at = 0.0
+        self.ensure_idle()
+        if os.environ.get("WAYLAND_DISPLAY") != "":
+            self.connect_events()
+
+    def ensure_idle(self):
+        if self.idler and self.idler.poll() is None:
+            return
+        self.idler = None
+        wd = wayland_display()
+        if (ROOT / "build/orbite-idle").exists() and wd:
+            env = os.environ.copy()
+            env["WAYLAND_DISPLAY"] = wd
+            try:
+                self.idler = subprocess.Popen(
+                    [str(ROOT / "build/orbite-idle")],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                )
+                os.set_blocking(self.idler.stdout.fileno(), False)
+            except OSError:
+                self.idler = None
+
+    def connect_events(self):
+        if self.event_sock is not None:
+            return
+        path = hypr_socket(".socket2.sock")
+        if not path:
+            return
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(0.3)
+            s.connect(str(path))
+            s.setblocking(False)
+            self.event_sock = s
+            self._event_buf = b""
+        except OSError:
+            self.event_sock = None
+
+    def close_events(self):
+        if self.event_sock is not None:
+            try:
+                self.event_sock.close()
+            except OSError:
+                pass
+            self.event_sock = None
+            self._event_buf = b""
+
+    def drain_events(self):
+        """Lit les événements Hyprland en attente ; renvoie True si la fenêtre active a changé."""
+        if self.event_sock is None:
+            return False
+        changed = False
+        try:
+            chunk = self.event_sock.recv(8192)
+            if not chunk:
+                self.close_events()
+                return False
+            self._event_buf += chunk
+            while b"\n" in self._event_buf:
+                line, self._event_buf = self._event_buf.split(b"\n", 1)
+                if line.startswith((b"activewindow>>", b"activewindowv2>>", b"focusedmon>>", b"workspace>>")):
+                    changed = True
+            if len(self._event_buf) > 32768:
+                self._event_buf = b""
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.close_events()
+        return changed
+
+    def connected_browsers(self):
+        return sorted({v[3] for v in self.bridges.values()} | {v[5] for v in self.tabs.values()})
+
+    def bridge_for(self, win, src):
+        if not src:
+            return None
+        wpid = win.get("pid")
+        cands = [v for v in self.bridges.values() if v[1] == src or (wpid and wpid in v[2])]
+        exact = [v for v in cands if wpid and wpid in v[2]]
+        return exact[0] if exact else (cands[0] if len(cands) == 1 and not cands[0][2] else None)
 
     def on_start(self):
         s = self.e.s
@@ -147,12 +327,12 @@ class Desktop:
         restore = s["pending_restore"]
         if (
             s["settings"]["quiet"]
-            and command("omarchy-shell", "notifications", "isDnd") == "off"
+            and omarchy_shell("notifications", "isDnd") == "off"
         ):
             restore["dnd"] = True
             self.e.save()
-            command("omarchy-shell", "notifications", "setDnd", "on")
-        if not s["settings"]["workspace"]:
+            omarchy_shell("notifications", "setDnd", "on")
+        if not s["settings"]["workspace"] or self.e.live.get("mode") == "blacklist":
             return
         current = hypr("activeworkspace").get("id")
         clients = hypr("clients")
@@ -163,14 +343,16 @@ class Desktop:
         if not dest:
             self.warning = "Aucun bureau libre. Fenêtres laissées en place."
             return
+        allow_sites = self.e.session_allows_sites()
         windows = []
         for w in clients:
             origin = w.get("workspace", {}).get("id", -1)
             name = w.get("class", "").lower()
+            is_bridged = allow_sites and bool(self.bridge_for(w, family(name)))
             if (
                 origin > 0
                 and address(w)
-                and (is_self(w) or (name and name in self.e.live["resources"]))
+                and (is_self(w) or (name and name in self.e.live["resources"]) or is_bridged)
             ):
                 windows.append([address(w), origin, w.get("pid")])
         if windows:
@@ -185,9 +367,9 @@ class Desktop:
         if not info:
             return
         if info.get("dnd"):
-            dnd = command("omarchy-shell", "notifications", "isDnd")
+            dnd = omarchy_shell("notifications", "isDnd")
             if dnd == "on":
-                dnd = command("omarchy-shell", "notifications", "setDnd", "off")
+                dnd = omarchy_shell("notifications", "setDnd", "off")
             if dnd == "off":
                 info.pop("dnd")
         pending = info.get("windows")
@@ -228,38 +410,60 @@ class Desktop:
         self.e.save()
 
     def browser(self, p):
+        if p.get("disconnect"):
+            proc_pids = set(pids(p))
+            key = str(p.get("instance", ""))[:64]
+            if key:
+                self.bridges.pop(key, None)
+                self.tabs.pop(key, None)
+                self.hidden_tabs.pop(key, None)
+            elif proc_pids:
+                for store in (self.bridges, self.hidden_tabs):
+                    for k in [k for k, v in store.items() if proc_pids.intersection(v[2])]:
+                        store.pop(k, None)
+                for k in [k for k, v in self.tabs.items() if proc_pids.intersection(v[3])]:
+                    self.tabs.pop(k, None)
+            return {}
         agent = p.get("browser")
         if agent not in ("Zen", "Firefox", "Brave", "Chromium", "Chrome", "Edge", "Vivaldi"):
             raise ValueError("Navigateur inconnu.")
         key = str(p.get("instance", ""))[:64]
         if not key:
             raise ValueError("Profil inconnu.")
+        mono = time.monotonic()
+        proc_pids = pids(p)
+        label = self.profile(agent, key)
+        self.bridges[key] = (mono, agent, proc_pids, label)
+        if p.get("hello"):
+            return {"policy": self.e.policy()}
         if p.get("hidden"):
             self.tabs.pop(key, None)
-            return {}
+            self.hidden_tabs[key] = (mono, agent, proc_pids, label)
+            return {"policy": self.e.policy()}
+        self.hidden_tabs.pop(key, None)
         url = p.get("url", "")
         if not isinstance(url, str) or len(url) > 16384:
             raise ValueError("Adresse invalide.")
         host = hostname(url) if url.startswith(("http://", "https://")) else ""
-        label = self.profile(agent, key)
         reason = self.e.blocked("site", url, label) if host else ""
         if reason and p.get("focused"):
             self.e.deny(host, reason)
         self.tabs[key] = (
-            time.monotonic(),
+            mono,
             agent,
             url if host and not reason else "",
-            pids(p),
+            proc_pids,
             bool(p.get("focused")),
             label,
         )
         strict = bool(
             self.e.live
+            and self.e.live.get("mode", "strict") == "strict"
             and host in ("youtube.com", "m.youtube.com", "youtu.be")
             and not reason
-            and not any(k in ("youtube.com", "youtu.be") for k in self.e.live["resources"])
+            and not any(k in ("youtube.com", "youtu.be", "=youtube.com") for k in self.e.live["resources"])
         )
-        return {"blocked": reason, "strict": strict}
+        return {"blocked": reason, "strict": strict, "policy": self.e.policy()}
 
     def profile(self, agent, key):
         """Libellé stable par profil : « Zen » pour le premier, « Zen 2 » ensuite.
@@ -276,16 +480,26 @@ class Desktop:
         return agent if n == 0 else f"{agent} {n + 1}"
 
     def protect(self):
-        if time.monotonic() - self.last_raise < 2:
+        if time.monotonic() - self.last_raise < 0.6:
             return
         self.last_raise = time.monotonic()
-        for w in hypr("clients"):
-            if is_self(w) and address(w):
-                dispatch('focus({window="address:' + address(w) + '"})')
-                return
+        clients = hypr("clients")
+        if isinstance(clients, list):
+            # En session stricte, ramener directement sur une application de la tâche (ex. ChatGPT).
+            if self.e.live and self.e.live.get("mode", "strict") == "strict":
+                allowed = {r.casefold() for r in self.e.live["resources"]}
+                for w in clients:
+                    cls = w.get("class", "").lower()
+                    if cls and cls in allowed and address(w):
+                        dispatch('focus({window="address:' + address(w) + '"})')
+                        return
+            for w in clients:
+                if is_self(w) and address(w):
+                    dispatch('focus({window="address:' + address(w) + '"})')
+                    return
         launcher()
 
-    def tick(self, delta):
+    def tick(self, delta, observe=True):
         e = self.e
         s = e.s
         old = e.live
@@ -294,12 +508,21 @@ class Desktop:
             self.restore()
         if old and not e.live:
             launcher()
-        if self.idler:
-            v = self.idler.stdout.read()
-            if v:
-                self.idle = v[-1:] == b"1"
         mono = time.monotonic()
+        if mono - self._last_probe >= 10:
+            self._last_probe = mono
+            self.ensure_idle()
+            self.connect_events()
+        if self.idler:
+            try:
+                v = self.idler.stdout.read()
+                if v:
+                    self.idle = v[-1:] == b"1"
+            except OSError:
+                pass
         self.tabs = {k: v for k, v in self.tabs.items() if mono - v[0] < 4}
+        self.hidden_tabs = {k: v for k, v in self.hidden_tabs.items() if mono - v[0] < 4}
+        self.bridges = {k: v for k, v in self.bridges.items() if mono - v[0] < BRIDGE_TTL}
         if (
             s["settings"]["morning"]
             and s["morning_day"] != day()
@@ -315,8 +538,13 @@ class Desktop:
             return
         win = hypr("activewindow")
         name = win.get("class", "").lower()
-        if not name or is_self(win) or (self.idle and s["settings"]["idle"]):
-            e.last = None
+        win_key = (name, win.get("pid", 0))
+        if win_key != self.last_win_key:
+            self.last_win_key = win_key
+            self.last_win_at = mono
+        if not name or is_exempt(win) or (self.idle and s["settings"]["idle"]):
+            if not is_exempt(win) or is_self(win):
+                e.last = None
             return
         src = family(name)
         kind = "app"
@@ -328,27 +556,52 @@ class Desktop:
             self.protect()
             return
         if src:
+            wpid = win.get("pid")
+            # Bloquer la navigation privée en session active ou quand des limites web existent.
+            hidden_match = [
+                v
+                for v in self.hidden_tabs.values()
+                if v[1] == src and (not v[2] or wpid in v[2])
+            ]
+            if hidden_match and (e.live or s["limits"]):
+                e.deny("Navigation privée", "Bloqué par Orbite")
+                self.protect()
+                return
             candidates = [
                 v
                 for v in self.tabs.values()
-                if v[4] and (v[1] == src or win.get("pid") in v[3])
+                if v[4] and (v[1] == src or (wpid and wpid in v[3]))
             ]
-            exact = [v for v in candidates if win.get("pid") in v[3]]
+            exact = [v for v in candidates if wpid and wpid in v[3]]
             selected = exact or (
                 candidates if len(candidates) == 1 and not candidates[0][3] else []
             )
             if selected:
                 _, _, target, _, _, src = max(selected)
                 if not target:
-                    e.last = None
+                    if e.live and not e.session_allows_sites():
+                        e.deny(name, "Hors de la tâche")
+                        self.protect()
+                    else:
+                        e.last = None
                     return
                 kind = "site"
+            elif self.bridge_for(win, src):
+                if e.live and not e.session_allows_sites():
+                    e.deny(name, "Hors de la tâche")
+                    self.protect()
+                    return
+                if mono - self.last_win_at < FOCUS_GRACE:
+                    return
+                if e.live and e.session_allows_sites():
+                    e.last = None
+                    return
         reason = e.blocked(kind, target, src or "Omarchy")
         if reason:
             e.deny(hostname(target) if kind == "site" else name, reason)
             self.protect()
             return
-        if 0 < delta < 3:
+        if observe and 0 < delta < 3:
             e.observe(kind, target, src or "Omarchy", delta)
 
     def status(self):
@@ -365,6 +618,8 @@ class Desktop:
             title=task.get("title", ""),
             until=(r or {}).get("until", 0),
             paused=bool(r and r["status"] == "paused"),
+            left=round((r or {}).get("left", 0)) if (r and r["status"] == "paused") else 0,
+            mode=(r or {}).get("mode", "") if r else "",
         )
         if out != self.last_status:
             tmp = RUNTIME / "status.tmp"

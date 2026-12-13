@@ -4,13 +4,14 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import gi
 
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gio, GLib, Gtk, WebKit2
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
 from . import icons
 from .assistant import propose
 from .core import PROFILES
-from .desktop import ROOT
+from .desktop import ROOT, theme
 from .service import request
 
 
@@ -47,7 +48,9 @@ def run(mode):
 
     def activate(app):
         if app.get_windows():
-            app.get_windows()[0].present()
+            win = app.get_windows()[0]
+            win.show_all()
+            win.present()
             return
         window = Gtk.ApplicationWindow(application=app, title="Orbite")
         window.set_default_size(*((520, 220) if capture else (1110, 660)))
@@ -61,7 +64,10 @@ def run(mode):
         manager = WebKit2.UserContentManager()
         view = WebKit2.WebView.new_with_user_content_manager(manager)
         view.get_settings().set_enable_write_console_messages_to_stdout(smoke)
-        view.set_background_color(window.get_style_context().get_color(Gtk.StateFlags.NORMAL))
+        bg = Gdk.RGBA()
+        if not bg.parse(theme().get("background", "#121212")):
+            bg.parse("#121212")
+        view.set_background_color(bg)
         uri = (ROOT / "web/index.html").as_uri()
 
         def policy(view, decision, kind):
@@ -100,13 +106,26 @@ def run(mode):
                 app.quit()
                 return
             if a == "icons":
-                # Thème d'icônes GTK : appel sur le fil principal, résultats mis en cache.
-                done = Future()
+                # Icônes apps via GTK (fil principal), favicons SQLite hors fil GTK.
+                items = p.get("items", []) if isinstance(p, dict) else []
+                app_names = [x[1] for x in items if isinstance(x, list) and len(x) == 2 and x[0] == "app"]
+                site_names = [x[1] for x in items if isinstance(x, list) and len(x) == 2 and x[0] == "site"]
                 try:
-                    done.set_result(icons.lookup(p.get("items", [])))
-                except Exception as ex:
-                    done.set_exception(ex)
-                GLib.idle_add(reply, n, done)
+                    found_apps = icons.lookup_apps(app_names)
+                except Exception:
+                    found_apps = {}
+                if not site_names:
+                    done = Future()
+                    done.set_result(found_apps)
+                    GLib.idle_add(reply, n, done)
+                    return
+
+                def resolve_sites():
+                    out = dict(found_apps)
+                    out.update(icons.lookup_sites(site_names))
+                    return out
+
+                pool.submit(resolve_sites).add_done_callback(lambda f: GLib.idle_add(reply, n, f))
                 return
             pool.submit(execute, a, p).add_done_callback(lambda f: GLib.idle_add(reply, n, f))
 
@@ -121,7 +140,7 @@ def run(mode):
                         "running",
                         "paused",
                     ):
-                        window.iconify()
+                        window.hide()
                         return True
                 except OSError:
                     pass

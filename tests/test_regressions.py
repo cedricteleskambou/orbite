@@ -86,3 +86,65 @@ class Regression(unittest.TestCase):
         with patch("orbite.desktop.hypr", return_value={"class": "writer", "pid": 102}):
             self.d.tick(1)
         self.assertFalse(self.e.stats(1)["rows"])
+
+    def test_system_portal_exempt_in_focus(self):
+        task = self.e.apply("task", dict(title="ChatGPT", minutes=50, resources=["chatgpt"]))
+        self.e.apply("start", dict(id=task["id"]))
+        protected = []
+        self.d.protect = lambda: protected.append(True)
+        with patch("orbite.desktop.hypr", return_value={"class": "xdg-desktop-portal-gtk", "pid": 77}):
+            self.d.tick(1)
+        self.assertFalse(protected)
+
+    def test_subdomain_exclusion_and_blacklist_mode(self):
+        self.e.apply("limit", dict(target="youtube.com", kind="hold", value=60, exclude=["studio.youtube.com"]))
+        self.assertTrue(self.e.blocked("site", "https://www.youtube.com/watch?v=123"))
+        self.assertFalse(self.e.blocked("site", "https://studio.youtube.com/channel/1"))
+        self.e.apply("quickStart", dict(presetId="preset-nosocial"))
+        self.assertTrue(self.e.blocked("site", "https://x.com/home"))
+        self.assertFalse(self.e.blocked("site", "https://chatgpt.com/c/123"))
+        self.assertFalse(self.e.blocked("site", "https://studio.youtube.com/channel/1"))
+
+    def test_bridge_stays_connected_and_blocks_incognito(self):
+        self.e.apply("quickStart", dict(presetId="preset-chatgpt"))
+        self.d.browser(dict(instance="p1", browser="Chromium", hello=True, pids=[500]))
+        self.assertIn("Chromium", self.d.connected_browsers())
+        # Fenêtre privée bloquée pendant la session
+        protected = []
+        self.d.protect = lambda: protected.append(True)
+        self.d.browser(dict(instance="p1", browser="Chromium", hidden=True, pids=[500]))
+        with patch("orbite.desktop.hypr", return_value={"class": "chromium", "pid": 500}):
+            self.d.tick(1)
+        self.assertTrue(protected)
+
+    def test_protect_prefers_task_window(self):
+        self.e.apply("quickStart", dict(presetId="preset-chatgpt"))
+        clients = [
+            {"class": "orbite", "address": "0x111"},
+            {"class": "chatgpt", "address": "0x222"},
+        ]
+        dispatched = []
+        with patch.dict("os.environ", {"WAYLAND_DISPLAY": ""}):
+            d = Desktop(self.e)
+        d.close_events()
+        d.status = lambda: None
+        with (
+            patch("orbite.desktop.hypr", return_value=clients),
+            patch("orbite.desktop.dispatch", side_effect=lambda code: dispatched.append(code)),
+        ):
+            d.protect()
+        self.assertEqual(dispatched, ['focus({window="address:0x222"})'])
+
+    def test_policy_export_for_extension(self):
+        self.e.apply("quickStart", dict(presetId="preset-chatgpt"))
+        pol = self.e.policy()
+        self.assertTrue(pol["session"])
+        self.assertEqual(pol["mode"], "strict")
+        self.assertIn("chatgpt.com", pol["allowed_sites"])
+
+    def test_social_hold_toggle(self):
+        self.e.apply("socialHold", dict(minutes=60))
+        self.assertTrue(self.e.blocked("site", "https://x.com/home"))
+        self.assertFalse(self.e.blocked("site", "https://studio.youtube.com/"))
+        self.e.apply("socialHold", dict(off=True))
+        self.assertFalse(self.e.blocked("site", "https://x.com/home"))

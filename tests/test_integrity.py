@@ -99,8 +99,8 @@ class NativeBridge(unittest.TestCase):
     def test_service_bound_to_graphical_session_without_ordering_cycle(self):
         unit = self.inst.service_unit()
         self.assertIn("PartOf=graphical-session.target", unit)
+        self.assertIn("After=graphical-session.target", unit)
         self.assertIn("WantedBy=graphical-session.target", unit)
-        self.assertNotIn("After=graphical-session.target", unit)
 
 
 if __name__ == "__main__":

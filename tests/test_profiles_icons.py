@@ -91,6 +91,19 @@ class Icons(unittest.TestCase):
         for word in ("urllib.request", "http.client", "socket", "requests", "places.sqlite", "History"):
             self.assertNotIn(word, src)
 
+    def test_zen_config_dir_favicon_found(self):
+        icons._cache.clear()
+        h = Path(self.home.name)
+        cfg_zen = h / ".config/zen/xyz.Default"
+        cfg_zen.mkdir(parents=True)
+        db = sqlite3.connect(cfg_zen / "favicons.sqlite")
+        db.execute("CREATE TABLE moz_icons(icon_url TEXT, width INTEGER, data BLOB)")
+        db.execute("INSERT INTO moz_icons VALUES('https://chatgpt.com/favicon.ico', 32, ?)", (PNG,))
+        db.commit()
+        db.close()
+        out = icons.lookup_sites(["chatgpt.com"])
+        self.assertTrue(out["site:chatgpt.com"].startswith("data:image/png;base64,"))
+
 
 class Extensions(unittest.TestCase):
     def test_youtube_uses_promises(self):
