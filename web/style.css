@@ -1542,6 +1542,24 @@ dialog .sheethead {
     gap: 3%;
   }
 }
+/* Stats : vue et période sur une ligne, plage de dates dessous, sans débordement. */
+@media (max-width: 670px) {
+  .subhead {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .subhead > .tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .subhead > .date {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: center;
+    min-width: 0;
+    white-space: nowrap;
+  }
+}
 @media (max-height: 680px) {
   .A article {
     padding-top: 18px;

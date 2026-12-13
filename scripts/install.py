@@ -207,7 +207,7 @@ def desktop_entry():
         f"Exec={exe} show\n"
         "Icon=orbite\n"
         "Terminal=false\n"
-        "Categories=Utility;Office;\n"
+        "Categories=Utility;\n"
         "StartupWMClass=orbite\n"
         "Actions=capture;stop;\n\n"
         "[Desktop Action capture]\n"

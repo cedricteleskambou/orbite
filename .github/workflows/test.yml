@@ -26,7 +26,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libwayland-dev wayland-protocols \
-            python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth dbus-x11
+            python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth dbus-x11 \
+            librsvg2-common shared-mime-info
       - name: Static checks (Python, JS, JSON, licences)
         run: |
           python3 -m py_compile orbite/*.py scripts/*.py tests/*.py

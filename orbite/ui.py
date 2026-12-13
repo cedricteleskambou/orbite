@@ -50,7 +50,13 @@ def run(mode):
             return
         window = Gtk.ApplicationWindow(application=app, title="Orbite")
         window.set_default_size(*((520, 220) if capture else (1110, 660)))
-        window.set_icon_from_file(str(ROOT / "web/orbite.svg"))
+        try:
+            window.set_icon_from_file(str(ROOT / "web/orbite.svg"))
+        except GLib.Error as ex:
+            # Sans chargeur SVG gdk-pixbuf (librsvg absent), l'icône reste celle du thème.
+            if ex.domain != "gdk-pixbuf-error-quark":
+                raise
+            window.set_icon_name("orbite")
         manager = WebKit2.UserContentManager()
         view = WebKit2.WebView.new_with_user_content_manager(manager)
         view.get_settings().set_enable_write_console_messages_to_stdout(smoke)
