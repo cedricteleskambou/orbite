@@ -42,6 +42,17 @@ function plot(el, v) {
     W = el.clientWidth,
     H = el.clientHeight;
   if (!W || !H) return;
+  let kind = el.dataset.kind;
+  const sig = JSON.stringify([
+    kind,
+    W,
+    H,
+    palette.hi,
+    palette.bg,
+    kind === "ring" ? v : [days, S.stats.start, S.stats.series],
+  ]);
+  if (el.dataset.sig === sig && c.width === W * 2 && c.height === H * 2) return;
+  el.dataset.sig = sig;
   c.width = W * 2;
   c.height = H * 2;
   ctx.scale(2, 2);
@@ -73,8 +84,7 @@ function plot(el, v) {
     ctx.textAlign = align;
     ctx.fillText(s, x, y);
   }
-  let o = el.querySelector("output"),
-    kind = el.dataset.kind;
+  let o = el.querySelector("output");
   function handle(f) {
     el.onpointermove = (e) => {
       let r = c.getBoundingClientRect(),
@@ -132,37 +142,48 @@ function plot(el, v) {
       );
     let start = -0.28,
       ang = start,
+      ri = r * 0.63,
       parts = v.map((q, i) => {
         let a = ang;
         ang += (tau * q.m) / total;
-        return { a: a + 0.016, b: ang - 0.016, col: colors[i], q };
-      }),
-      ri = r * 0.63;
-    for (let z = Math.round(d); z >= 0; z--) {
-      for (let { a, b, col } of parts) {
-        let f = grad(
-          x - r,
-          0,
-          x + r,
-          0,
-          z === 0
-            ? [pale(col, 0.44), col, pale(col, 0.14), col, pale(col, 0.32)]
-            : [
-                darken(col, 0.58),
-                darken(col, 0.18),
-                darken(col, 0.55),
-                darken(col, 0.42),
-                col,
-                darken(col, 0.52),
-              ],
-        );
+        let col = colors[i];
+        return {
+          a: a + 0.016,
+          b: ang - 0.016,
+          col,
+          q,
+          outer: arc(a + 0.016, ang - 0.016, r, 0),
+          inner: arc(ang - 0.016, a + 0.016, ri, 0),
+          topGrad: grad(x - r, 0, x + r, 0, [
+            pale(col, 0.44),
+            col,
+            pale(col, 0.14),
+            col,
+            pale(col, 0.32),
+          ]),
+          sideGrad: grad(x - r, 0, x + r, 0, [
+            darken(col, 0.58),
+            darken(col, 0.18),
+            darken(col, 0.55),
+            darken(col, 0.42),
+            col,
+            darken(col, 0.52),
+          ]),
+        };
+      });
+    const depth = Math.round(d);
+    for (let z = depth; z >= 0; z--) {
+      ctx.save();
+      if (z) ctx.translate(0, z);
+      for (let p of parts) {
         path(
-          [...arc(a, b, r, z), ...arc(b, a, ri, z)],
-          f,
-          z === 0 ? pale(col, 0.52) : null,
+          [...p.outer, ...p.inner],
+          z === 0 ? p.topGrad : p.sideGrad,
+          z === 0 ? pale(p.col, 0.52) : null,
           0.85,
         );
       }
+      ctx.restore();
     }
     for (let { a, b, col } of parts) {
       for (let i = a + 0.014; i < b - 0.007; i += 0.017)

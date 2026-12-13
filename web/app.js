@@ -239,6 +239,30 @@ function taskRow(t, plan = false) {
     "</div>"
   );
 }
+function quickPresets() {
+  const list = S.presets || [];
+  if (!list.length || stage !== 0) return "";
+  return (
+    '<div class="presets"><small class="group">Lancement rapide (1 clic)</small><div class="chips">' +
+    join(
+      list.map((p) =>
+        btn(
+          ico(p.mode === "blacklist" ? "LockKeyhole" : "Zap", 14) +
+            "<span>" +
+            esc(p.name) +
+            " · " +
+            p.minutes +
+            " min</span>",
+          "quickStart",
+          p.id,
+          "preset",
+          live(),
+        ),
+      ),
+    ) +
+    "</div></div>"
+  );
+}
 function today() {
   const tasks = S.tasks.filter((t) => t.day === S.today),
     t = primary(),
@@ -266,10 +290,10 @@ function today() {
           : "Choisir une tâche, estimer sa durée et garder seulement les ressources utiles.",
         addTask(),
       );
-  let expected = t ? t.minutes : 0;
   return (
     '<section class="home"><div class="flow">' +
     hero +
+    quickPresets() +
     '</div><div class="target">' +
     (tasks.length ? orbitArc(done / tasks.length) : "") +
     (tasks.length
@@ -390,10 +414,12 @@ function focus() {
   const r = S.session,
     t = r || primary();
   if (!t)
-    return empty(
-      "Une tâche à la fois",
-      "Planifier une tâche avant de démarrer la session.",
-      addTask(),
+    return (
+      empty(
+        "Une tâche à la fois",
+        "Planifier une tâche ou lancer un profil rapide ci-dessous.",
+        addTask(),
+      ) + quickPresets()
     );
   const next =
     stage === 0
@@ -411,14 +437,16 @@ function focus() {
           ) +
           btn("Terminer", "stop") +
           "</div>";
-  const picks = t.resources.map(
+  const isBlack = t.mode === "blacklist";
+  const shownList = isBlack ? t.blocked_sites || [] : t.resources || [];
+  const picks = shownList.map(
     (x) =>
       '<div class="entry">' +
-      ico(x.includes(".") ? "Globe" : "Monitor", 17) +
+      ico(isSite(x) ? "Globe" : "Monitor", 17) +
       '<span class="grow">' +
       esc(x) +
       '</span><span class="accent">' +
-      ico("Check", 16) +
+      ico(isBlack ? "LockKeyhole" : "Check", 16) +
       "</span></div>",
   );
   let recent = S.log.find(
@@ -433,15 +461,26 @@ function focus() {
         join(Object.entries(labels).map(([k, v]) => btn(v, "review", k, ""))) +
         "</div>"
       : section(
-          "Accès autorisés",
-          join(picks) || '<p class="hint">Aucun accès. Session hors écran.</p>',
+          isBlack ? "Distractions bloquées" : "Accès autorisés",
+          join(picks) ||
+            (isBlack
+              ? '<p class="hint">Aucune distraction listée.</p>'
+              : '<p class="hint">Aucun accès. Session hors écran.</p>'),
           !r
             ? btn("Modifier " + ico("Pencil", 14), "edit", t.id, "link")
             : btn("Exception", "exception", "", "link"),
         ) +
         '<div class="excluded flex">' +
         ico("LockKeyhole", 16) +
-        "<p>Tout le reste est bloqué, pauses comprises.</p></div>" +
+        "<p>" +
+        (isBlack
+          ? "Mode focus souple : seules ces distractions sont bloquées" +
+            ((t.exclude || []).length
+              ? " (sauf " + esc(t.exclude.join(", ")) + ")"
+              : "") +
+            "."
+          : "Tout le reste est bloqué, pauses comprises.") +
+        "</p></div>" +
         (r
           ? '<div class="note">' +
             (recent
@@ -716,10 +755,23 @@ function stats() {
   );
 }
 function limits() {
+  const hasSocial = S.limits.some(
+    (x) =>
+      x.kind === "hold" &&
+      ["x.com", "youtube.com", "instagram.com", "tiktok.com"].includes(x.target) &&
+      x.until > now(),
+  );
   return (
-    '<div class="subhead"><p class="short">Les limites quotidiennes repartent à zéro à minuit.</p>' +
+    '<div class="subhead"><p class="short">Les limites quotidiennes repartent à zéro à minuit.</p><div class="flex">' +
+    btn(
+      ico("LockKeyhole", 16) +
+        (hasSocial ? "Lever blocage social" : "Bloquer réseaux sociaux (1 h)"),
+      "socialHold",
+      hasSocial ? "off" : "60",
+      hasSocial ? "quiet" : "primary",
+    ) +
     btn(ico("Plus", 16) + "Ajouter une règle", "hold") +
-    "</div>" +
+    "</div></div>" +
     section(
       "Règles actives",
       join(
@@ -736,6 +788,9 @@ function limits() {
               : x.value +
                 (x.kind === "minutes" ? " min" : " ouvertures") +
                 " par jour") +
+            ((x.exclude || []).length
+              ? " · sauf " + esc(x.exclude.join(", "))
+              : "") +
             "</small></div>" +
             iconBtn("Trash2", "removeLimit", x.id, "Supprimer") +
             "</div>",
@@ -786,6 +841,11 @@ function settings() {
       "morning",
       "Rituel du matin",
       "Ouvrir Orbite une fois entre 5 h et 16 h si le service fonctionne.",
+    ) +
+    check(
+      "friction",
+      "Délai anti-rechute (10 s)",
+      "Imposer 10 secondes de réflexion avant un arrêt anticipé ou une exception.",
     ) +
     "</div><div>" +
     section(
@@ -1053,7 +1113,7 @@ function guard() {
   if (!live()) return;
   root
     .querySelectorAll(
-      '[data-setting],[data-form="model"] input,[data-form="model"] button,[data-do="hold"],[data-do="removeLimit"],[data-do="clearUsage"]',
+      '[data-setting],[data-form="model"] input,[data-form="model"] button,[data-do="hold"],[data-do="socialHold"],[data-do="removeLimit"],[data-do="clearUsage"]',
     )
     .forEach((x) => {
       x.disabled = true;
@@ -1314,6 +1374,29 @@ async function suggest() {
     b.innerHTML = ico("Zap", 14) + "Suggérer";
   }
 }
+function armFriction(buttonSelector, finalLabel) {
+  clearInterval(stopTimer);
+  if (!S?.settings?.friction) return;
+  const b = D.querySelector(buttonSelector);
+  if (!b) return;
+  let left = 10;
+  b.disabled = true;
+  b.textContent = finalLabel + " (" + left + " s)";
+  stopTimer = setInterval(() => {
+    if (!D.open) {
+      clearInterval(stopTimer);
+      return;
+    }
+    left -= 1;
+    if (left <= 0) {
+      clearInterval(stopTimer);
+      b.disabled = false;
+      b.textContent = finalLabel;
+    } else {
+      b.textContent = finalLabel + " (" + left + " s)";
+    }
+  }, 1000);
+}
 function stopEditor() {
   openDialog(
     '<form data-form="stop" class="stack"><h2>Terminer la session ?</h2><p class="bodytext">Les règles sont levées et le bureau est rétabli. Il reste ' +
@@ -1326,8 +1409,9 @@ function stopEditor() {
       err() +
       '<div class="flex end">' +
       btn("Continuer la session", "close") +
-      '<button class="primary danger">Terminer</button></div></form>',
+      '<button class="primary danger" data-friction>Terminer</button></div></form>',
   );
+  armFriction("[data-friction]", "Terminer");
 }
 function exceptionEditor() {
   openDialog(
@@ -1361,9 +1445,10 @@ function exceptionEditor() {
       err() +
       '<div class="flex end">' +
       btn("Annuler", "close") +
-      '<button class="primary">Autoriser</button></div></form>',
+      '<button class="primary" data-friction>Autoriser</button></div></form>',
   );
   fillApps("openapps");
+  armFriction("[data-friction]", "Autoriser");
 }
 const kinds = {
   hold: [
@@ -1410,7 +1495,12 @@ function limitEditor(target = "") {
       field("Règle", '<select name="kind">' + opts + "</select>") +
       '<label class="field"><span data-unit>' +
       kinds.hold[1] +
-      '</span><input type="number" name="value" min="1" max="1440" step="1" value="60" required></label></div><p class="hint" data-kindhint>' +
+      '</span><input type="number" name="value" min="1" max="1440" step="1" value="60" required></label></div>' +
+      field(
+        "Sauf sous-domaines (facultatif)",
+        '<input name="exclude" maxlength="300" placeholder="ex. studio.youtube.com, business.facebook.com">',
+      ) +
+      '<p class="hint" data-kindhint>' +
       kinds.hold[2] +
       '</p><datalist id="targets">' +
       join(names.map((n) => '<option value="' + esc(n) + '">')) +
@@ -1505,6 +1595,7 @@ function recapView(r) {
   );
 }
 D.addEventListener("close", () => {
+  clearInterval(stopTimer);
   if (answer) {
     const a = answer;
     answer = null;
@@ -1665,6 +1756,25 @@ const actions = {
   },
   detail: (i) => detailView(S.stats.rows[+i]),
   recap: (id) => recapView(S.history.find((x) => x.id === id)),
+  quickStart: async (presetId) => {
+    await api("quickStart", { presetId });
+    pickedFor = "";
+    selected = "";
+    page = 2;
+    await load(true);
+    toast(S.warning || "Session démarrée.");
+  },
+  socialHold: async (arg) => {
+    if (arg === "off") {
+      await call("socialHold", { off: true }, "Blocage réseaux sociaux levé.");
+    } else {
+      await call(
+        "socialHold",
+        { minutes: parseInt(arg, 10) || 60 },
+        "Réseaux sociaux bloqués pour 1 h (outils créateurs conservés).",
+      );
+    }
+  },
   hold: () => limitEditor(""),
   limitFor: (name) => limitEditor(name),
   removeLimit: (id) => call("removeLimit", { id }, "Limite supprimée."),
@@ -1708,9 +1818,10 @@ const actions = {
   },
 };
 const forms = {
-  note: async (d) => {
+  note: async (d, f) => {
     await api("note", { text: d.text.trim() });
-    if (draft.trim() === d.text.trim()) draft = "";
+    draft = "";
+    if (f) f.reset();
     toast("Idée notée pour plus tard.");
     await load(true);
   },
@@ -1772,10 +1883,15 @@ const forms = {
     await load(true);
   },
   limit: async (d) => {
+    const exclude = (d.exclude || "")
+      .split(/[\s,;]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
     await api("limit", {
       target: d.target.trim(),
       kind: d.kind,
       value: parseInt(d.value, 10),
+      exclude,
     });
     D.close();
     toast(
@@ -1868,10 +1984,13 @@ function boot() {
   if (capture) {
     paintCapture();
     load(true).catch(() => {});
-    setInterval(() => load().catch(() => {}), 6000);
+    setInterval(() => !document.hidden && load().catch(() => {}), 6000);
   } else {
     load(true).catch((e) => paintFailure(e.message));
-    setInterval(() => load().catch(fail), 4000);
+    setInterval(() => !document.hidden && load().catch(fail), 4000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) load().catch(fail);
+    });
   }
   setInterval(tick, 1000);
 }

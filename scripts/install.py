@@ -223,7 +223,8 @@ def service_unit():
     return (
         "[Unit]\n"
         "Description=Orbite : service local de concentration\n"
-        "PartOf=graphical-session.target\n\n"
+        "PartOf=graphical-session.target\n"
+        "After=graphical-session.target\n\n"
         "[Service]\n"
         "Type=simple\n"
         f"ExecStart={systemd_quote(ROOT / 'bin/orbite')} service\n"

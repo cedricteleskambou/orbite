@@ -31,6 +31,17 @@
     if (typeof details.reason === "string" && details.reason) {
       $("reason").textContent = details.reason;
     }
+    if (typeof details.task === "string" && details.task) {
+      let msg = "Tâche en cours : " + details.task;
+      if (details.paused) {
+        msg += " (en pause)";
+      } else if (details.until > Date.now() / 1000) {
+        const mins = Math.max(1, Math.ceil((details.until - Date.now() / 1000) / 60));
+        msg += " · " + mins + " min restantes";
+      }
+      $("task").textContent = msg;
+      $("task").hidden = false;
+    }
   }
 
   const ask = { orbiteBlockedDetails: true };

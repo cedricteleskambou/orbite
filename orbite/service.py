@@ -3,6 +3,7 @@
 import fcntl
 import json
 import os
+import select
 import signal
 import socket
 import struct
@@ -13,7 +14,7 @@ import traceback
 from pathlib import Path
 
 from .core import Engine, clean, day, number
-from .desktop import DATA, RUNTIME, SOCK, Desktop, hypr, is_self, setup, theme
+from .desktop import DATA, RUNTIME, SOCK, Desktop, hypr, hypr_available, is_self, setup, theme
 
 
 def request(action, p=None):
@@ -39,10 +40,10 @@ def handle(d, action, p):
             "today": day(),
             "theme": theme(),
             "stats": e.stats(days, offset),
-            "browsers": sorted({v[5] for v in d.tabs.values()}),
+            "browsers": d.connected_browsers(),
             "idleAvailable": bool(d.idler and d.idler.poll() is None),
             "warning": d.warning,
-            "hypr": bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")),
+            "hypr": hypr_available(),
         }
     if action == "apps":
         return sorted(
@@ -75,11 +76,11 @@ def handle(d, action, p):
         return dict(session=e.s["session"], tracking=e.s["settings"]["tracking"])
     if action == "limit" and p.get("kind") != "hold" and not e.s["settings"]["tracking"]:
         raise ValueError("Activer le suivi avant de fixer une limite quotidienne.")
-    if action in ("removeLimit", "limit", "settings") and e.live:
+    if action in ("removeLimit", "limit", "settings", "socialHold") and e.live:
         raise ValueError("Réglages figés pendant la session.")
     pending = e.live
     answer = e.apply(action, p)
-    if action == "start":
+    if action in ("start", "quickStart"):
         d.on_start()
     if pending and not e.live:
         d.restore()
@@ -111,6 +112,7 @@ def serve():
         tmp.unlink(missing_ok=True)
         srv.bind(str(tmp))
         srv.listen(16)
+        srv.setblocking(False)
         tmp.replace(SOCK)
         previous = flush = time.monotonic()
         try:
@@ -119,7 +121,7 @@ def serve():
                 if now - previous >= 1:
                     # A desktop fault must not take the control socket down.
                     try:
-                        d.tick(now - previous)
+                        d.tick(now - previous, observe=True)
                     except Exception:
                         traceback.print_exc()
                     previous = now
@@ -127,10 +129,24 @@ def serve():
                     if e.dirty:
                         e.save()
                     flush = now
-                srv.settimeout(max(0.01, 1 - (time.monotonic() - previous)))
+                timeout = max(0.01, 1 - (time.monotonic() - previous))
+                readers = [srv] + ([d.event_sock] if d.event_sock is not None else [])
+                try:
+                    ready, _, _ = select.select(readers, [], [], timeout)
+                except (OSError, ValueError):
+                    d.close_events()
+                    continue
+                if d.event_sock is not None and d.event_sock in ready:
+                    if d.drain_events():
+                        try:
+                            d.tick(0, observe=False)
+                        except Exception:
+                            traceback.print_exc()
+                if srv not in ready:
+                    continue
                 try:
                     c, _ = srv.accept()
-                except TimeoutError:
+                except OSError:
                     continue
                 with c:
                     c.settimeout(1)
@@ -149,9 +165,11 @@ def serve():
                     except OSError:
                         pass
         finally:
+            d.close_events()
             if d.idler and d.idler.poll() is None:
                 d.idler.terminate()
-            d.restore()
+            if not e.live:
+                d.restore()
             e.save()
             e.db.close()
             SOCK.unlink(missing_ok=True)
@@ -184,30 +202,43 @@ def native():
         except (OSError, ValueError, IndexError):
             break
     inp = sys.stdin.buffer
-    while header := inp.read(4):
-        if len(header) != 4:
-            break
-        size = struct.unpack("=I", header)[0]
-        if size > 65536:
-            break
+    last_instance = ""
+    try:
+        while header := inp.read(4):
+            if len(header) != 4:
+                break
+            size = struct.unpack("=I", header)[0]
+            if size > 65536:
+                break
+            try:
+                raw = json.loads(inp.read(size))
+            except ValueError:
+                raw = None
+            # Forward only the fields the service needs; nothing else leaves this process.
+            data = (
+                {
+                    k: raw[k]
+                    for k in ("browser", "instance", "url", "focused", "hidden", "hello")
+                    if k in raw
+                }
+                if isinstance(raw, dict)
+                else {}
+            )
+            if data.get("instance"):
+                last_instance = str(data["instance"])[:64]
+            if zen and data.get("browser") == "Firefox":
+                data["browser"] = "Zen"
+            # Toute la chaîne : la fenêtre Hyprland peut appartenir à une enveloppe ou à l'enfant.
+            data["pids"] = candidates
+            try:
+                out = request("tab", data) if raw is not None else {"error": "invalid"}
+            except (OSError, ValueError):
+                out = {"offline": True}
+            payload = json.dumps(out).encode()
+            sys.stdout.buffer.write(struct.pack("=I", len(payload)) + payload)
+            sys.stdout.buffer.flush()
+    finally:
         try:
-            raw = json.loads(inp.read(size))
-        except ValueError:
-            raw = None
-        # Forward only the fields the service needs; nothing else leaves this process.
-        data = (
-            {k: raw[k] for k in ("browser", "instance", "url", "focused", "hidden") if k in raw}
-            if isinstance(raw, dict)
-            else {}
-        )
-        if zen and data.get("browser") == "Firefox":
-            data["browser"] = "Zen"
-        # Toute la chaîne : la fenêtre Hyprland peut appartenir à une enveloppe ou à l'enfant.
-        data["pids"] = candidates
-        try:
-            out = request("tab", data) if raw is not None else {"error": "invalid"}
+            request("tab", {"disconnect": True, "instance": last_instance, "pids": candidates})
         except (OSError, ValueError):
-            out = {"offline": True}
-        payload = json.dumps(out).encode()
-        sys.stdout.buffer.write(struct.pack("=I", len(payload)) + payload)
-        sys.stdout.buffer.flush()
+            pass

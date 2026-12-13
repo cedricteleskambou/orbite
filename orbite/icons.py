@@ -19,6 +19,7 @@ MAX_ITEMS = 40
 HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}\.)+[a-z]{2,63}")
 APP = re.compile(r"[\w.+-]{1,80}")
 _cache = {}
+_desktop_index = None
 
 
 def mime(data):
@@ -63,7 +64,7 @@ def _home():
 def favicon_dbs():
     home = _home()
     config = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
-    gecko = [home / ".mozilla/firefox", home / ".zen", home / ".librewolf"]
+    gecko = [home / ".mozilla/firefox", home / ".zen", config / "zen", home / ".librewolf"]
     blink = [
         config / x
         for x in (
@@ -75,10 +76,19 @@ def favicon_dbs():
         )
     ]
     out = []
+    seen = set()
     for base in gecko:
-        out += [("gecko", p) for p in sorted(base.glob("*/favicons.sqlite"))]
+        for p in sorted(base.glob("*/favicons.sqlite")):
+            rp = str(p)
+            if rp not in seen:
+                seen.add(rp)
+                out.append(("gecko", p))
     for base in blink:
-        out += [("blink", p) for p in sorted(base.glob("*/Favicons"))]
+        for p in sorted(base.glob("*/Favicons")):
+            rp = str(p)
+            if rp not in seen:
+                seen.add(rp)
+                out.append(("blink", p))
     return out
 
 
@@ -137,12 +147,17 @@ def app_icon(name, size=48):
         if info:
             break
     if not info:
-        for a in Gio.AppInfo.get_all():
-            if not isinstance(a, Gio.DesktopAppInfo):
-                continue
-            stem = (a.get_id() or "").lower().removesuffix(".desktop")
-            wm = (a.get_startup_wm_class() or "").lower()
-            exe = os.path.basename(a.get_executable() or "").lower()
+        global _desktop_index
+        if _desktop_index is None:
+            _desktop_index = []
+            for a in Gio.AppInfo.get_all():
+                if not isinstance(a, Gio.DesktopAppInfo):
+                    continue
+                stem = (a.get_id() or "").lower().removesuffix(".desktop")
+                wm = (a.get_startup_wm_class() or "").lower()
+                exe = os.path.basename(a.get_executable() or "").lower()
+                _desktop_index.append((stem, wm, exe, a))
+        for stem, wm, exe, a in _desktop_index:
             if key in (wm, stem, exe) or stem.endswith("." + key):
                 info = a
                 break
@@ -156,24 +171,51 @@ def app_icon(name, size=48):
     return read(found.get_filename()) if found else None
 
 
+def lookup_sites(names):
+    """Résout uniquement les favicons de sites (sûr hors du fil GTK)."""
+    out = {}
+    dbs = None
+    for name in list(names)[:MAX_ITEMS] if isinstance(names, list) else []:
+        if not isinstance(name, str) or not APP.fullmatch(name):
+            continue
+        key = "site:" + name
+        if key not in _cache:
+            dbs = favicon_dbs() if dbs is None else dbs
+            _cache[key] = site_icon(name, dbs)
+            if len(_cache) > 300:
+                _cache.pop(next(iter(_cache)))
+        out[key] = _cache[key]
+    return out
+
+
+def lookup_apps(names):
+    """Résout uniquement les icônes d'applications (fil principal GTK)."""
+    out = {}
+    for name in list(names)[:MAX_ITEMS] if isinstance(names, list) else []:
+        if not isinstance(name, str) or not APP.fullmatch(name):
+            continue
+        key = "app:" + name
+        if key not in _cache:
+            _cache[key] = app_icon(name)
+            if len(_cache) > 300:
+                _cache.pop(next(iter(_cache)))
+        out[key] = _cache[key]
+    return out
+
+
 def lookup(items):
     """items : [[kind, name], ...]. Renvoie {"kind:name": data URI ou None}."""
     out = {}
-    dbs = None
+    apps = []
+    sites = []
     for item in list(items)[:MAX_ITEMS] if isinstance(items, list) else []:
         if not (isinstance(item, list) and len(item) == 2 and all(isinstance(x, str) for x in item)):
             continue
         kind, name = item
-        if kind not in ("app", "site") or not APP.fullmatch(name):
-            continue
-        key = kind + ":" + name
-        if key not in _cache:
-            if kind == "site":
-                dbs = favicon_dbs() if dbs is None else dbs
-                _cache[key] = site_icon(name, dbs)
-            else:
-                _cache[key] = app_icon(name)
-            if len(_cache) > 300:
-                _cache.pop(next(iter(_cache)))
-        out[key] = _cache[key]
+        if kind == "app":
+            apps.append(name)
+        elif kind == "site":
+            sites.append(name)
+    out.update(lookup_apps(apps))
+    out.update(lookup_sites(sites))
     return out

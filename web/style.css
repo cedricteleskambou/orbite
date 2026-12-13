@@ -1709,6 +1709,28 @@ dialog .stack > .flex.end:last-child {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.presets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+button.preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: var(--plate);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  cursor: pointer;
+}
+button.preset:hover:not(:disabled) {
+  border-color: var(--hi);
+  background: var(--soft);
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
