@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "orbite.focus",
+  "name": "Orbite",
+  "author": "Orbite contributors",
+  "version": "1.0.0",
+  "description": "Affiche la tâche en cours et la durée restante d’Orbite.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Orbite",
+    "description": "Focus",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

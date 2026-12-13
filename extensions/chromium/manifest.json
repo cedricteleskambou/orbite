@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Orbite",
+  "description": "Relie le navigateur au service local Orbite pour appliquer vos limites.",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqGpdDIXK0s5q7nZTwM2LgkkRpxlJZeG3VuaRlXQlVUj80qTW6eRbZtXytcDR7qz7GPAr8KIDIqo5NrjzsjpixbIN6PI5Pfn6gvjNwovvIdLxpKoQGEedxm5eWUpqyHlKkmprsiVtbDMLeJD4wngD3sV6JYJ/z2sYEWSyxcXb4pn89o+tOB6dJOtg32NkFzM5s0pyiMOVzWZ9Z70bzYD+BubvmiJEHbISb8nR7lnGEmEwO8krqY+064kszWDtkWhn4Wn28vo3h6YBStZNKBctCP4nHxA4ne72IDbGcXxZWelVM87laBfGQbBFLXaQxQPRokoyshQoOOtX71/CftNd8wIDAQAB",
+  "minimum_chrome_version": "116",
+  "incognito": "not_allowed",
+  "permissions": ["nativeMessaging", "tabs", "storage", "alarms"],
+  "host_permissions": ["*://*.youtube.com/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["*://*.youtube.com/*"],
+      "js": ["youtube.js"],
+      "css": ["youtube.css"],
+      "run_at": "document_start"
+    }
+  ]
+}

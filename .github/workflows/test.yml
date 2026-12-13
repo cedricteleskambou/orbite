@@ -1,0 +1,74 @@
+name: Checks
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    # Évite le double build quand une PR vient d'une branche du même dépôt.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwayland-dev wayland-protocols \
+            python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth dbus-x11
+      - name: Static checks (Python, JS, JSON, licences)
+        run: |
+          python3 -m py_compile orbite/*.py scripts/*.py tests/*.py
+          node --version
+          for f in extensions/*/manifest.json widget/manifest.json; do python3 -m json.tool "$f" >/dev/null; done
+          test -s LICENSE && test -s web/LICENSE-lucide
+          sh -n bin/orbite-native
+      - name: Build and unit tests (isolated HOME)
+        run: |
+          export HOME="$RUNNER_TEMP/home" XDG_CONFIG_HOME= XDG_DATA_HOME=
+          mkdir -p "$HOME"
+          make
+          make test
+      - name: Installer and extension activation (isolated HOME)
+        run: |
+          export HOME="$RUNNER_TEMP/inst" XDG_CONFIG_HOME= XDG_DATA_HOME=
+          mkdir -p "$HOME/.config/chromium" "$HOME/.mozilla"
+          python3 scripts/install.py --no-service
+          python3 -m json.tool "$HOME/.config/chromium/NativeMessagingHosts/io.orbite.bridge.json" >/dev/null
+          python3 -m json.tool "$HOME/.mozilla/native-messaging-hosts/io.orbite.bridge.json" >/dev/null
+          test -L "$HOME/.local/bin/orbite"
+          python3 scripts/install.py --remove
+          test ! -e "$HOME/.local/bin/orbite"
+          test ! -e "$HOME/.config/chromium/NativeMessagingHosts/io.orbite.bridge.json"
+      - name: Native WebKit and local IPC in virtual desktop
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/smoke.py
+      - name: Source archive
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          name="orbite-${GITHUB_REF_NAME#v}"
+          git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" "$GITHUB_SHA"
+          if tar -tzf "$name.tar.gz" | grep -Ei '\.(db|sqlite3?|env|pem|key)$|/\.git/|/build/'; then
+            echo "fichier privé ou généré dans l'archive" >&2; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/check" && tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP/check"
+          make -C "$RUNNER_TEMP/check/$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Upload archive (no publication)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbite-source
+          path: orbite-*.tar.gz*
+          if-no-files-found: error
+          retention-days: 30

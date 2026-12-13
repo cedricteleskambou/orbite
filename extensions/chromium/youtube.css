@@ -1,0 +1,15 @@
+/* Orbite · vidéo seule : recommandations, Shorts et fil d'accueil masqués. */
+html.orbite-strict #secondary,
+html.orbite-strict #related,
+html.orbite-strict ytd-watch-next-secondary-results-renderer,
+html.orbite-strict .ytp-endscreen-content,
+html.orbite-strict .ytp-ce-element,
+html.orbite-strict .ytp-autonav-endscreen,
+html.orbite-strict ytd-browse[page-subtype="home"] #contents,
+html.orbite-strict ytd-reel-shelf-renderer,
+html.orbite-strict ytd-rich-shelf-renderer[is-shorts],
+html.orbite-strict
+  ytm-item-section-renderer[section-identifier="related-items"],
+html.orbite-strict ytm-rich-grid-renderer {
+  display: none !important;
+}
