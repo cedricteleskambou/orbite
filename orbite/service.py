@@ -39,7 +39,7 @@ def handle(d, action, p):
             "today": day(),
             "theme": theme(),
             "stats": e.stats(days, offset),
-            "browsers": sorted({v[1] for v in d.tabs.values()}),
+            "browsers": sorted({v[5] for v in d.tabs.values()}),
             "idleAvailable": bool(d.idler and d.idler.poll() is None),
             "warning": d.warning,
             "hypr": bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")),
@@ -202,7 +202,8 @@ def native():
         )
         if zen and data.get("browser") == "Firefox":
             data["browser"] = "Zen"
-        data["pid"] = candidates[-1] if candidates else 0
+        # Toute la chaîne : la fenêtre Hyprland peut appartenir à une enveloppe ou à l'enfant.
+        data["pids"] = candidates
         try:
             out = request("tab", data) if raw is not None else {"error": "invalid"}
         except (OSError, ValueError):

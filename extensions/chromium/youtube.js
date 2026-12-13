@@ -10,25 +10,20 @@
     return false;
   });
 
-  const query = () => {
+  // Firefox/Zen renvoie une Promise et ignore les rappels ; Chromium MV3 accepte aussi
+  // la forme Promise. Une seule écriture fonctionne donc partout.
+  const send = (msg) => {
     try {
-      api.runtime.sendMessage({ orbiteStrictQuery: true }, (r) => {
-        void api.runtime.lastError;
-        apply(r?.strict);
-      });
+      return Promise.resolve(api.runtime.sendMessage(msg)).catch(() => null);
     } catch {
-      apply(false); // extension rechargée : on laisse la page intacte
+      return Promise.resolve(null); // extension rechargée : page laissée intacte
     }
   };
+  const query = () => send({ orbiteStrictQuery: true }).then((r) => apply(r?.strict));
 
   // Navigation interne de YouTube : demande une vérification immédiate.
   document.addEventListener("yt-navigate-finish", () => {
-    try {
-      api.runtime.sendMessage(
-        { orbiteNavigate: true },
-        () => void api.runtime.lastError,
-      );
-    } catch {}
+    send({ orbiteNavigate: true });
     setTimeout(query, 400);
   });
 

@@ -14,7 +14,7 @@ let seq = 0,
   sort = 0,
   week = 0,
   statView = 0,
-  extra = 0,
+  lastHtml = "",
   stage = 0,
   elapsed = 0,
   minutes = 90,
@@ -127,10 +127,16 @@ const titles = [
   labels = { done: "Terminé", partial: "En partie", retry: "À reprendre" };
 function colors(t) {
   const bg = t.background || "#121212",
-    light = t.mode === "light",
-    ink = light ? "#201f24" : "#f3f3f4",
-    accent = t.accent || "#e68e0d",
-    hi = light ? darken(accent, 0.31) : pale(accent, 0.15);
+    light = t.mode ? t.mode === "light" : luminance(bg) > 0.4,
+    fallback = light ? "#201f24" : "#f3f3f4",
+    // Le texte du thème n'est retenu que s'il reste lisible (AA) sur le fond.
+    ink =
+      t.foreground && contrast(t.foreground, bg) >= 4.5 ? t.foreground : fallback,
+    accent = t.accent || "#e68e0d";
+  let hi = light ? darken(accent, 0.31) : pale(accent, 0.15);
+  // Accent trop proche du fond : on le rapproche du texte jusqu'au seuil 3:1.
+  for (let k = 0.15; contrast(hi, bg) < 3 && k <= 0.9; k += 0.15)
+    hi = mix(accent, ink, k);
   palette = {
     bg,
     ink,
@@ -142,7 +148,7 @@ function colors(t) {
     line: mix(bg, ink, 0.118),
     dim: mix(bg, ink, 0.67),
     soft: mix(bg, hi, 0.13),
-    on: light ? white : black,
+    on: contrast(hi, black) >= contrast(hi, white) ? black : white,
     warm: t.red || "#d65f5f",
   };
   tints = [
@@ -153,8 +159,8 @@ function colors(t) {
     palette.dim,
   ];
   for (let [k, v] of Object.entries(palette))
-    document.body.style.setProperty("--" + k, v);
-  document.body.style.colorScheme = light ? "light" : "dark";
+    document.documentElement.style.setProperty("--" + k, v);
+  document.documentElement.style.colorScheme = light ? "light" : "dark";
 }
 function tabs(list, chosen, action) {
   return (
@@ -221,7 +227,15 @@ function taskRow(t, plan = false) {
     "</small></div>" +
     iconBtn("Pencil", "edit", t.id, "Modifier") +
     (plan ? iconBtn("Trash2", "removeTask", t.id, "Supprimer") : "") +
-    (!t.done ? iconBtn("Play", "select", t.id, "Préparer la session") : "") +
+    (!t.done
+      ? iconBtn(
+          "Play",
+          "select",
+          t.id,
+          live() ? "Session en cours" : "Préparer la session",
+          live(),
+        )
+      : "") +
     "</div>"
   );
 }
@@ -238,6 +252,8 @@ function today() {
         "select",
         t.id,
         "primary",
+        live(),
+        live() ? "Session en cours" : "",
       ) +
       btn("Modifier", "edit", t.id) +
       "</div>"
@@ -531,6 +547,41 @@ function grouped() {
     });
   return v;
 }
+// Icônes locales (thème système, cache des navigateurs) ; repli générique sinon.
+const glyphs = new Map();
+let glyphAsk = null;
+function glyph(x) {
+  const key = x.kind + ":" + x.name,
+    src = glyphs.get(key);
+  if (src === undefined && !capture) {
+    glyphs.set(key, null);
+    (glyphAsk ||= new Set()).add(key);
+    queueMicrotask(fetchGlyphs);
+  }
+  return (
+    '<span class="glyph">' +
+    (src && /^data:image\/(png|svg\+xml|x-icon|webp|gif|jpeg);base64,[\w+/=]+$/.test(src)
+      ? '<img src="' + src + '" alt="" width="20" height="20" decoding="async">'
+      : ico(x.kind === "site" ? "Globe" : "Monitor", 18)) +
+    "</span>"
+  );
+}
+function fetchGlyphs() {
+  if (!glyphAsk) return;
+  const keys = [...glyphAsk];
+  glyphAsk = null;
+  api("icons", { items: keys.map((k) => [k.slice(0, k.indexOf(":")), k.slice(k.indexOf(":") + 1)]) })
+    .then((found) => {
+      let hit = false;
+      for (const [k, v] of Object.entries(found || {}))
+        if (v && glyphs.has(k)) {
+          glyphs.set(k, v);
+          hit = true;
+        }
+      if (hit) render();
+    })
+    .catch(() => {});
+}
 function rank(limit = Infinity) {
   let rows = S.stats.rows
     .map((x, i) => ({ ...x, i }))
@@ -546,7 +597,7 @@ function rank(limit = Infinity) {
         .slice(0, limit)
         .map((x) =>
           btn(
-            ico(x.kind === "site" ? "Globe" : "Monitor", 18) +
+            glyph(x) +
               "<span>" +
               esc(x.name) +
               "<small>" +
@@ -695,7 +746,7 @@ function limits() {
   );
 }
 function settings() {
-  const check = (k, title, info) =>
+  const check = (k, title, info, off = false) =>
     '<label class="settings"><span><b>' +
     title +
     "</b><small>" +
@@ -703,7 +754,8 @@ function settings() {
     '</small></span><input type="checkbox" data-setting="' +
     k +
     '" ' +
-    (S.settings[k] ? "checked" : "") +
+    (S.settings[k] && !off ? "checked" : "") +
+    (off ? " disabled" : "") +
     "></label>";
   return (
     '<div class="split"><div class="sheet">' +
@@ -717,7 +769,8 @@ function settings() {
       "Exclure les périodes inactives",
       S.idleAvailable
         ? "Après deux minutes sans interaction."
-        : "Capteur Wayland indisponible.",
+        : "Capteur Wayland indisponible : réglage sans effet.",
+      !S.idleAvailable,
     ) +
     check(
       "quiet",
@@ -943,9 +996,18 @@ function render() {
   const a = document.activeElement,
     sel = selectorOf(a),
     pos = a && a.selectionStart;
-  root.innerHTML = shell();
+  const html = shell();
+  if (html === lastHtml && root.firstChild) return;
+  const fresh = !root.querySelector(".shell") || !lastHtml;
+  lastHtml = html;
+  if (fresh) root.innerHTML = html;
+  else {
+    const t = document.createElement("template");
+    t.innerHTML = html;
+    morph(root, t.content);
+  }
   const el = sel && root.querySelector(sel);
-  if (el) {
+  if (el && el !== document.activeElement) {
     el.focus({ preventScroll: true });
     if (typeof pos === "number")
       try {
@@ -958,6 +1020,34 @@ function render() {
     readySent = true;
     api("ready");
   }
+}
+// Réconcilie le DOM existant avec le nouveau rendu : les nœuds identiques ne sont
+// pas touchés, ce qui garde le focus, la saisie en cours et les canevas.
+function morph(into, from) {
+  const a = [...into.childNodes],
+    b = [...from.childNodes];
+  b.forEach((n, i) => {
+    const o = a[i];
+    if (!o) return into.appendChild(n);
+    if (o.isEqualNode(n)) return;
+    if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName || o.nodeType !== 1) {
+      if (o.nodeType === 3 && n.nodeType === 3) o.nodeValue = n.nodeValue;
+      else into.replaceChild(n, o);
+      return;
+    }
+    for (const { name } of [...o.attributes])
+      if (!n.hasAttribute(name)) o.removeAttribute(name);
+    for (const { name, value } of [...n.attributes])
+      if (o.getAttribute(name) !== value) {
+        o.setAttribute(name, value);
+        if (name === "value" && o !== document.activeElement) o.value = value;
+        if (name === "checked") o.checked = true;
+      }
+    if (o.type === "checkbox" && !n.hasAttribute("checked")) o.checked = false;
+    if (o.nodeName === "CANVAS") return;
+    morph(o, n);
+  });
+  for (let i = a.length - 1; i >= b.length; i--) into.removeChild(a[i]);
 }
 function guard() {
   if (!live()) return;
@@ -1018,7 +1108,7 @@ function tick() {
     return;
   }
   const d = root.querySelector(".dial");
-  if (d) d.outerHTML = dial();
+  if (d && !dialUpdate(d)) d.outerHTML = dial();
   const c = $("#clock");
   if (c) c.textContent = display(remaining());
 }
@@ -1409,7 +1499,7 @@ function recapView(r) {
       '<div class="flex end">' +
       btn("Fermer", "close") +
       (t && !t.done
-        ? btn("Reprendre la tâche", "prepare", t.id, "primary")
+        ? btn("Reprendre la tâche", "prepare", t.id, "primary", live())
         : "") +
       "</div></div>",
   );
@@ -1473,6 +1563,7 @@ const actions = {
   select: (id) => {
     const t = taskById(id);
     if (!t) return;
+    if (live()) return toast("Terminer la session en cours avant d’en préparer une autre.");
     selected = id;
     pickedFor = "";
     minutes = t.minutes;

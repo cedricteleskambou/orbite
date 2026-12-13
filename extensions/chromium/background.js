@@ -22,13 +22,14 @@ async function agent() {
   if (api.runtime.getBrowserInfo) {
     const info = await api.runtime.getBrowserInfo();
     agentName = /zen/i.test(info.name) ? "Zen" : "Firefox";
-  } else if (navigator.brave) {
-    agentName = "Brave";
   } else {
+    // navigator.brave est absent des service workers MV3 : les marques suffisent.
     const brands = (navigator.userAgentData?.brands ?? [])
       .map((b) => b.brand)
       .join(" ");
-    agentName = /Edge/.test(brands)
+    agentName = navigator.brave || /Brave/.test(brands)
+      ? "Brave"
+      : /Edge/.test(brands)
       ? "Edge"
       : /Vivaldi/.test(navigator.userAgent)
         ? "Vivaldi"

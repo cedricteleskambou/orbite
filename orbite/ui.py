@@ -1,5 +1,5 @@
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import gi
 
@@ -7,6 +7,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gio, GLib, Gtk, WebKit2
 
+from . import icons
 from .assistant import propose
 from .core import PROFILES
 from .desktop import ROOT
@@ -97,6 +98,15 @@ def run(mode):
                 return
             if a == "close" and capture:
                 app.quit()
+                return
+            if a == "icons":
+                # Thème d'icônes GTK : appel sur le fil principal, résultats mis en cache.
+                done = Future()
+                try:
+                    done.set_result(icons.lookup(p.get("items", [])))
+                except Exception as ex:
+                    done.set_exception(ex)
+                GLib.idle_add(reply, n, done)
                 return
             pool.submit(execute, a, p).add_done_callback(lambda f: GLib.idle_add(reply, n, f))
 

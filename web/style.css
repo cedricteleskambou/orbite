@@ -1,6 +1,9 @@
 * {
   box-sizing: border-box;
 }
+html {
+  background: var(--bg, #121212);
+}
 body {
   margin: 0;
   color: var(--ink);
@@ -363,6 +366,18 @@ header h1 {
 }
 .row > b {
   text-align: right;
+}
+.glyph {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--dim);
+}
+.glyph img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 .row img,
 .appicon {
@@ -1540,6 +1555,52 @@ dialog .sheethead {
   }
   .focus {
     gap: 3%;
+  }
+}
+/* Fenêtres étroites : une colonne, rail compact, rangées d'usage sur deux lignes. */
+@media (max-width: 500px) {
+  .shell.A {
+    grid-template-columns: 54px minmax(0, 1fr);
+  }
+  .A aside {
+    padding: 16px 4px;
+    gap: 18px;
+  }
+  .A .nav {
+    width: 42px;
+    padding: 10px;
+  }
+  .A article {
+    padding: 16px 14px 18px;
+  }
+  .focus,
+  .home,
+  .grid2,
+  .grid2.two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .focus {
+    min-height: 0;
+    gap: 24px;
+    margin-top: 8px;
+  }
+  .timer .primary {
+    min-width: 0;
+    width: 100%;
+  }
+  .row {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+    grid-auto-flow: row dense;
+    row-gap: 6px;
+    padding-block: 8px;
+  }
+  .row > .track {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+  .row > b {
+    grid-column: 3;
+    grid-row: 1;
   }
 }
 /* Stats : vue et période sur une ligne, plage de dates dessous, sans débordement. */

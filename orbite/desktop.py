@@ -1,5 +1,6 @@
 """Omarchy services kept outside the portable rules engine."""
 
+import hashlib
 import json
 import os
 import re
@@ -39,6 +40,13 @@ def theme():
             }
     except (OSError, ValueError):
         return {}
+
+
+def pids(p):
+    """Chaîne de processus navigateur transmise par le pont natif (enveloppes comprises)."""
+    raw = p.get("pids")
+    raw = raw if isinstance(raw, list) else [p.get("pid", 0)]
+    return tuple(x for x in raw[:8] if isinstance(x, int) and not isinstance(x, bool) and x > 1)
 
 
 def hypr(query):
@@ -233,15 +241,17 @@ class Desktop:
         if not isinstance(url, str) or len(url) > 16384:
             raise ValueError("Adresse invalide.")
         host = hostname(url) if url.startswith(("http://", "https://")) else ""
-        reason = self.e.blocked("site", url, agent) if host else ""
+        label = self.profile(agent, key)
+        reason = self.e.blocked("site", url, label) if host else ""
         if reason and p.get("focused"):
             self.e.deny(host, reason)
         self.tabs[key] = (
             time.monotonic(),
             agent,
             url if host and not reason else "",
-            p.get("pid", 0),
+            pids(p),
             bool(p.get("focused")),
+            label,
         )
         strict = bool(
             self.e.live
@@ -250,6 +260,20 @@ class Desktop:
             and not any(k in ("youtube.com", "youtu.be") for k in self.e.live["resources"])
         )
         return {"blocked": reason, "strict": strict}
+
+    def profile(self, agent, key):
+        """Libellé stable par profil : « Zen » pour le premier, « Zen 2 » ensuite.
+        Seule une empreinte courte de l'identifiant aléatoire de l'extension est gardée."""
+        seen = self.e.s.setdefault("browser_profiles", {})
+        tag = hashlib.sha256(key.encode()).hexdigest()[:12]
+        known = seen.setdefault(agent, [])
+        if tag not in known:
+            if len(known) >= 8:
+                return agent + " +"
+            known.append(tag)
+            self.e.dirty = True
+        n = known.index(tag)
+        return agent if n == 0 else f"{agent} {n + 1}"
 
     def protect(self):
         if time.monotonic() - self.last_raise < 2:
@@ -307,14 +331,14 @@ class Desktop:
             candidates = [
                 v
                 for v in self.tabs.values()
-                if v[4] and (v[1] == src or v[3] == win.get("pid"))
+                if v[4] and (v[1] == src or win.get("pid") in v[3])
             ]
-            exact = [v for v in candidates if v[3] == win.get("pid") and v[3]]
+            exact = [v for v in candidates if win.get("pid") in v[3]]
             selected = exact or (
                 candidates if len(candidates) == 1 and not candidates[0][3] else []
             )
             if selected:
-                _, src, target, _, _ = max(selected)
+                _, _, target, _, _, src = max(selected)
                 if not target:
                     e.last = None
                     return

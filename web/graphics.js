@@ -1,15 +1,37 @@
-const mix = (a, b, t) =>
-    "#" +
-    [1, 3, 5]
-      .map((i) =>
-        Math.round(
-          parseInt(a.slice(i, i + 2), 16) * (1 - t) +
-            parseInt(b.slice(i, i + 2), 16) * t,
+// Accepte #rgb, #rrggbb et rgb(); toute autre valeur retombe sur un gris neutre.
+const rgb = (c) => {
+    c = String(c || "").trim();
+    let m = /^#([\da-f]{3}|[\da-f]{6})$/i.exec(c);
+    if (m) {
+      const h = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1];
+      return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    }
+    m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(c);
+    return m ? m.slice(1, 4).map((x) => Math.min(255, +x)) : [128, 128, 128];
+  },
+  mix = (a, b, t) => {
+    const x = rgb(a),
+      y = rgb(b);
+    return (
+      "#" +
+      x
+        .map((v, i) =>
+          Math.round(v * (1 - t) + y[i] * t)
+            .toString(16)
+            .padStart(2, "0"),
         )
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join(""),
+        .join("")
+    );
+  },
+  // Luminance relative WCAG, utilisée pour garantir un texte lisible sur l'accent.
+  luminance = (c) =>
+    rgb(c)
+      .map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+      .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0),
+  contrast = (a, b) => {
+    const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+    return (x + 0.05) / (y + 0.05);
+  },
   black = "#000000",
   white = "#ffffff",
   darken = (a, t) => mix(a, black, t),
@@ -184,7 +206,7 @@ function plot(el, v) {
       y = base - (v * (base - 8)) / peak;
     if (v) {
       ctx.beginPath();
-      ctx.roundRect(x + 2, y, width - 4, Math.max(2, base - y), [4, 4, 1, 1]);
+      ctx.roundRect(x + Math.min(2, width / 4), y, Math.max(1, width - 4), Math.max(2, base - y), [4, 4, 1, 1]);
       ctx.fillStyle = grad(x, y, x, base, [
         v === peak ? pale(hi, 0.4) : hi,
         mix(plate, hi, 0.5),
@@ -204,7 +226,7 @@ function dial() {
         ? Math.min(1, elapsed / (minutes * 60))
         : remaining() / (minutes * 60),
     col = palette.hi,
-    uid = "dia" + extra++,
+    uid = "dial",
     lines = "",
     a = r * 2 * Math.PI;
   for (let i = 0; i < 180; i++) {
@@ -212,7 +234,7 @@ function dial() {
       y1 = thin ? 24 : 14,
       y2 = thin ? 32 : 34;
     lines +=
-      '<path d="M200 ' +
+      '<path class="tick" d="M200 ' +
       y1 +
       "V" +
       y2 +
@@ -292,4 +314,25 @@ function dial() {
     ][stage] +
     "</small></div></div>"
   );
+}
+// Mise à jour en place du cadran : seuls les traits qui changent d'état sont touchés.
+function dialUpdate(el) {
+  const r = remaining() / (minutes * 60),
+    a = r * 2 * Math.PI,
+    ticks = el.querySelectorAll(".tick");
+  if (ticks.length !== 180) return false;
+  ticks.forEach((t, i) => {
+    const want = i < r * 180 ? palette.hi : palette.dim;
+    if (t.getAttribute("stroke") !== want) t.setAttribute("stroke", want);
+  });
+  const p = el.querySelector(".progress"),
+    b = el.querySelector(".bead"),
+    d = el.querySelector("[data-time]");
+  if (p) p.setAttribute("stroke-dasharray", r + " 1");
+  if (b) {
+    b.setAttribute("cx", 200 + 150 * Math.sin(a));
+    b.setAttribute("cy", 200 - 150 * Math.cos(a));
+  }
+  if (d) d.textContent = display(remaining());
+  return true;
 }
