@@ -1,5 +1,16 @@
 {
   "En pause : %1": "En pause : %1",
   "En cours : %1": "En cours : %1",
-  "Orbite · aucune tâche en cours": "Orbite · aucune tâche en cours"
+  "Orbite · aucune tâche en cours": "Orbite · aucun minuteur actif",
+  "Minuteur rapide": "Minuteur rapide",
+  "Session lancée": "Session lancée",
+  "Palier · %1 min restantes": "Palier · %1 min restantes",
+  "Sprint final · 5 min": "Sprint final · 5 min",
+  "Temps écoulé": "Temps écoulé",
+  "Pause": "Pause",
+  "Reprendre": "Reprendre",
+  "Arrêter": "Arrêter",
+  "Ouvrir Orbite": "Ouvrir Orbite",
+  "Capture rapide": "Capture rapide",
+  "Clic gauche : minuteur · Clic droit : capture": "Clic gauche : minuteur · Clic droit : capture"
 }

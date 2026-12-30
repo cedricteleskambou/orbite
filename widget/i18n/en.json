@@ -1,5 +1,16 @@
 {
   "En pause : %1": "Paused: %1",
   "En cours : %1": "In progress: %1",
-  "Orbite · aucune tâche en cours": "Orbite · no task in progress"
+  "Orbite · aucune tâche en cours": "Orbite · no active timer",
+  "Minuteur rapide": "Quick timer",
+  "Session lancée": "Session started",
+  "Palier · %1 min restantes": "Milestone · %1 min left",
+  "Sprint final · 5 min": "Final sprint · 5 min",
+  "Temps écoulé": "Time is up",
+  "Pause": "Pause",
+  "Reprendre": "Resume",
+  "Arrêter": "Stop",
+  "Ouvrir Orbite": "Open Orbite",
+  "Capture rapide": "Quick capture",
+  "Clic gauche : minuteur · Clic droit : capture": "Left click: timer · Right click: capture"
 }
