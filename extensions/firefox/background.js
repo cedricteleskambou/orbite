@@ -5,6 +5,7 @@
 const api = globalThis.browser ?? globalThis.chrome;
 const HOST = "io.orbite.bridge";
 const BEAT_MS = 1000;
+const REST_MS = 3000; // navigateur visible mais sans le focus
 const POLICY_TTL_MS = 90000;
 const BLOCKED_PAGE = api.runtime.getURL("blocked.html");
 
@@ -12,6 +13,7 @@ let port = null;
 let pending = null; // dernier contexte suivi { tabId, url, at }
 let queue = [];
 let beat = null;
+let rest = null;
 let agentName = null;
 let instanceId = null;
 let focusedWindow = api.windows.WINDOW_ID_NONE;
@@ -179,6 +181,7 @@ function onReply(msg) {
   if (msg && msg.policy && typeof msg.policy === "object") {
     policy = msg.policy;
     policyAt = Date.now();
+    sweep();
   }
   if (ctx && Date.now() - ctx.at > 3000) return; // réponse périmée
   if (!ctx || !msg || msg.offline || msg.error) {
@@ -211,6 +214,18 @@ async function block(tabId, url, reason) {
   api.tabs
     .update(tabId, { url: BLOCKED_PAGE })
     .catch(() => blockedLinks.delete(tabId));
+}
+
+// Dès qu'une règle démarre : pages affichées dans toutes les fenêtres et onglets qui ont du son.
+// Les autres onglets sont bloqués à leur ouverture, sans perdre un brouillon en arrière-plan.
+async function sweep() {
+  if (!policy?.blocked_sites?.length) return;
+  const tabs = await api.tabs.query({}).catch(() => []);
+  for (const tab of tabs) {
+    if (tab.incognito || !(tab.active || tab.audible)) continue;
+    const reason = localCheck(tab.url);
+    if (reason) block(tab.id, tab.url, reason);
+  }
 }
 
 function isBlockedPage(sender) {
@@ -258,6 +273,8 @@ async function report() {
 }
 
 function start() {
+  clearInterval(rest);
+  rest = null;
   if (!beat) beat = setInterval(report, BEAT_MS);
   report();
 }
@@ -267,6 +284,7 @@ function stop() {
     clearInterval(beat);
     beat = null;
   }
+  if (!rest) rest = setInterval(() => send({ hello: true }), REST_MS);
   // Dernier signal : le navigateur n'a plus le focus, mais le pont reste déclaré actif.
   send({ url: "", focused: false });
 }
