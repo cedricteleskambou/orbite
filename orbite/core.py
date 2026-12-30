@@ -53,6 +53,18 @@ SOCIAL_ALIASES = {
     "discord.com": ["discord.gg", "discordapp.com"],
 }
 
+# Classes de fenêtre par navigateur : autoriser l'application autorise ses sites non sociaux.
+BROWSER_CLASSES = {
+    "Ardia": ("ardia",),
+    "Brave": ("brave-browser", "brave"),
+    "Chrome": ("google-chrome", "chrome"),
+    "Chromium": ("chromium",),
+    "Edge": ("microsoft-edge",),
+    "Firefox": ("firefox",),
+    "Vivaldi": ("vivaldi", "vivaldi-stable"),
+    "Zen": ("zen",),
+}
+
 # Délai entre la demande d'arrêt et la levée du blocage.
 STOP_WAIT = 600
 
@@ -696,12 +708,28 @@ class Engine:
                 if any(matches(k, kind, target) for k in r.get("blocked_sites", [])):
                     return "Distraction bloquée"
                 return ""
+            if kind == "site" and self.browser_open(source):
+                net = self.network(now)["session"]
+                if any(covers(a, name) for a in net["allow"]):
+                    return ""
+                if any(covers(d, name) for d in net["domains"]):
+                    return "Distraction bloquée"
+                return ""
             rules = r["resources"] + extras
             if not any(matches(k, kind, target) for k in rules):
                 return "Hors de la tâche"
         return ""
 
-    def policy(self):
+    def browser_open(self, source):
+        """Session stricte qui autorise le navigateur entier, hors réseaux sociaux."""
+        r = self.live
+        if not r or not source or r.get("mode", "strict") != "strict":
+            return False
+        now = time.time()
+        rules = r["resources"] + [x["target"] for x in r["extras"] if now < x["until"]]
+        return any(c in rules for c in BROWSER_CLASSES.get(source.split()[0], ()))
+
+    def policy(self, source=None):
         """Snapshot compact des règles web actives pour filtrage instantané côté extension."""
         now = time.time()
         r = self.live
@@ -741,9 +769,20 @@ class Engine:
         if r:
             extras = [x["target"] for x in r["extras"] if now < x["until"]]
             session_mode = r.get("mode", "strict")
+            whole = self.browser_open(source)
+            if whole:
+                session_mode = "blacklist"
+            if session_mode == "blacklist" and source:
+                net = self.network(now)["session"]
+                listed = [] if whole else r.get("blocked_sites", [])
+                for d in net["domains"]:
+                    if d not in listed:
+                        blocked_sites.append(
+                            dict(rule=d, reason="Distraction bloquée", exclude=net["allow"])
+                        )
             if session_mode == "blacklist":
                 exclude_sites = list(r.get("exclude", [])) + [e for e in extras if is_site_rule(e)]
-                for k in r.get("blocked_sites", []):
+                for k in [] if whole else r.get("blocked_sites", []):
                     if is_site_rule(k):
                         blocked_sites.append(
                             dict(rule=k, reason="Distraction bloquée", exclude=exclude_sites)

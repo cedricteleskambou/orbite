@@ -185,7 +185,7 @@ def native():
     # Restrict the extension to site checks. Do not proxy arbitrary commands.
     pid = os.getppid()
     candidates = []
-    zen = False
+    zen = ardia = False
     for _ in range(7):
         try:
             path = Path(f"/proc/{pid}")
@@ -196,9 +196,10 @@ def native():
                 except OSError:
                     exe = ""
                 zen = name in ("zen", "zen-bin") or exe in ("zen", "zen-bin")
+                ardia = ardia or "ardia" in (name, exe)
             if any(
                 x in name
-                for x in ("chrome", "chromium", "zen", "firefox", "brave", "vivaldi", "msedge")
+                for x in ("chrome", "chromium", "zen", "firefox", "brave", "vivaldi", "msedge", "ardia")
             ):
                 candidates.append(pid)
             pid = int((path / "status").read_text().split("PPid:")[1].split()[0])
@@ -233,6 +234,8 @@ def native():
                 last_instance = str(data["instance"])[:64]
             if zen and data.get("browser") == "Firefox":
                 data["browser"] = "Zen"
+            if ardia:
+                data["browser"] = "Ardia"
             # Toute la chaîne : la fenêtre Hyprland peut appartenir à une enveloppe ou à l'enfant.
             data["pids"] = candidates
             try:

@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -37,6 +38,9 @@ GECKO_ID = "orbite@local.invalid"
 WIDGET_ID = "orbite.focus"
 MARK_BEGIN = ">>> orbite (géré par scripts/install.py) >>>"
 MARK_END = "<<< orbite <<<"
+
+# Identifiant du module imposé par le système (garde/module.py), propre à cet ordinateur.
+MANAGED_ID = Path("/usr/local/share/orbite/identifiant")
 
 CHROMIUM_DIRS = [
     "google-chrome",
@@ -252,7 +256,10 @@ def native_manifest(kind):
         "type": "stdio",
     }
     if kind == "chromium":
-        base["allowed_origins"] = [f"chrome-extension://{CHROMIUM_ID}/"]
+        ids = [CHROMIUM_ID]
+        if MANAGED_ID.is_file() and re.fullmatch("[a-p]{32}", MANAGED_ID.read_text().strip()):
+            ids.append(MANAGED_ID.read_text().strip())
+        base["allowed_origins"] = [f"chrome-extension://{i}/" for i in ids]
     else:
         base["allowed_extensions"] = [GECKO_ID]
     return json.dumps(base, indent=2) + "\n"
@@ -323,6 +330,11 @@ def install(args):
                 CONFIG / name / "NativeMessagingHosts" / f"{HOST}.json",
                 native_manifest("chromium"),
             )
+    if (DATA / "ardia-gpui/Chromium").is_dir():
+        reg.write(
+            DATA / "ardia-gpui/Chromium/NativeMessagingHosts" / f"{HOST}.json",
+            native_manifest("chromium"),
+        )
     for base in gecko_dirs():
         reg.write(base / "native-messaging-hosts" / f"{HOST}.json", native_manifest("gecko"))
 
