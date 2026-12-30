@@ -2,6 +2,8 @@
 
 Cette étape est facultative. Orbite fonctionne sans extension ; sans elle, le temps passé dans un navigateur est compté pour le navigateur entier. L’extension ajoute le détail par domaine et le blocage des sites.
 
+Le [garde système](GARDE.md) installe le module tout seul dans Ardia, Chromium, Chrome, Brave, Edge, Vivaldi et Zen. Les étapes ci-dessous servent uniquement sans le garde.
+
 Chaque profil a besoin de sa propre extension, chargée à la main. `make install` pose le pont local (`io.orbite.bridge.json`) dans chaque profil Chromium, Chrome, Brave, Edge, Vivaldi, Firefox, LibreWolf ou Zen existant. Pour un navigateur installé ensuite, relancer `make install`. Le retrait des extensions se fait depuis chaque navigateur ; `make uninstall` ne retire que le pont.
 
 ## Chromium
