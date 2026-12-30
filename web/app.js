@@ -435,8 +435,15 @@ function focus() {
             "",
             "primary",
           ) +
-          btn("Terminer", "stop") +
-          "</div>";
+          (r.stopAt
+            ? btn("Continuer la session", "keepGoing")
+            : btn("Terminer", "stop")) +
+          "</div>" +
+          (r.stopAt
+            ? '<div class="banner">Arrêt dans <b id="stopclock">' +
+              display(Math.max(0, r.stopAt - now())) +
+              "</b>. Le blocage reste actif jusque-là.</div>"
+            : "");
   const isBlack = t.mode === "blacklist";
   const shownList = isBlack ? t.blocked_sites || [] : t.resources || [];
   const picks = shownList.map(
@@ -976,6 +983,8 @@ function statusHtml() {
 function shell() {
   const alerts = [
     S.warning,
+    !S.guard &&
+      "Blocage limité aux navigateurs reliés : le garde de l’ordinateur n’est pas installé ou ne répond pas.",
     !S.hypr && "Hyprland non détecté : suivi et blocage inactifs.",
   ].filter(Boolean);
   const tools =
@@ -1160,6 +1169,12 @@ function paintCapture() {
   $("#capline").textContent = captureLine();
 }
 function tick() {
+  if (S?.session?.stopAt && stage !== 4) {
+    const left = S.session.stopAt - now(),
+      s = $("#stopclock");
+    if (s) s.textContent = display(Math.max(0, left));
+    if (left <= 0) load(true).catch(fail);
+  }
   if (!S || stage !== 1) return;
   if (remaining() <= 0) load(true).catch(fail);
   if (capture) {
@@ -1399,9 +1414,9 @@ function armFriction(buttonSelector, finalLabel) {
 }
 function stopEditor() {
   openDialog(
-    '<form data-form="stop" class="stack"><h2>Terminer la session ?</h2><p class="bodytext">Les règles sont levées et le bureau est rétabli. Il reste ' +
+    '<form data-form="stop" class="stack"><h2>Demander l’arrêt ?</h2><p class="bodytext">Le blocage sera levé après 10 minutes d’attente. La demande peut être annulée à tout moment. Il reste ' +
       esc(duration(remaining())) +
-      ". Le bilan suit.</p>" +
+      " de session.</p>" +
       field(
         "Raison",
         '<input name="reason" maxlength="140" value="Arrêt anticipé" required>',
@@ -1409,9 +1424,9 @@ function stopEditor() {
       err() +
       '<div class="flex end">' +
       btn("Continuer la session", "close") +
-      '<button class="primary danger" data-friction>Terminer</button></div></form>',
+      '<button class="primary danger" data-friction>Demander l’arrêt</button></div></form>',
   );
-  armFriction("[data-friction]", "Terminer");
+  armFriction("[data-friction]", "Demander l’arrêt");
 }
 function exceptionEditor() {
   openDialog(
@@ -1717,6 +1732,7 @@ const actions = {
     call("pause", {}, "Session en pause. Les règles restent appliquées."),
   resume: () => call("resume", {}, "Session reprise."),
   stop: () => stopEditor(),
+  keepGoing: () => call("keepGoing", {}, "Arrêt annulé. La session continue."),
   review: (k) =>
     call(
       "review",
@@ -1869,6 +1885,7 @@ const forms = {
   stop: async (d) => {
     await api("stop", { reason: d.reason.trim() || "Arrêt anticipé" });
     D.close();
+    toast("Arrêt demandé. Le blocage sera levé dans 10 min au plus.");
     await load(true);
   },
   exception: async (d) => {

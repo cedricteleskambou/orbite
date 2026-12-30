@@ -19,6 +19,7 @@ BarWidget {
     property real sessionLeft: 0
     property real sessionTotal: 0
     property bool sessionPaused: false
+    property real sessionStopAt: 0
 
     // Minuteur autonome « cube » (1 clic depuis la barre si aucune session Orbite).
     property string quickTitle: ""
@@ -125,18 +126,20 @@ BarWidget {
         milestoneHideTimer.restart()
     }
 
+    // Le minuteur est une vraie session Orbite : il bloque les réseaux sociaux.
     function startQuick(mins) {
-        var secs = mins * 60
-        now = Date.now() / 1000
-        quickTitle = strings.t("Minuteur rapide") + " · " + mins + " min"
-        quickTotal = secs
-        quickUntil = now + secs
-        quickLeft = 0
-        quickPaused = false
-        prevRemaining = secs
-        lastMilestoneKey = -1
         popupOpen = false
-        triggerMilestone(strings.t("Session lancée"), formatClock(secs), quickTitle, 2600, true)
+        if (root.bar) root.bar.run("orbite focus " + mins)
+    }
+
+    function sessionCommand(name) {
+        popupOpen = false
+        if (root.bar) root.bar.run("orbite " + name)
+    }
+
+    function stopLabel() {
+        if (sessionStopAt <= 0) return strings.t("Arrêter (10 min)")
+        return strings.t("Annuler l’arrêt")
     }
 
     function toggleQuickPause() {
@@ -248,6 +251,7 @@ BarWidget {
                 root.sessionLeft = nextLeft
                 root.sessionTotal = nextTotal
                 root.sessionPaused = nextPaused
+                root.sessionStopAt = Number(d.stopAt) || 0
                 root.now = Date.now() / 1000
 
                 if (startedFresh) {
@@ -274,6 +278,7 @@ BarWidget {
                 root.sessionLeft = 0
                 root.sessionTotal = 0
                 root.sessionPaused = false
+                root.sessionStopAt = 0
             }
         }
         onLoadFailed: {
@@ -282,6 +287,7 @@ BarWidget {
             root.sessionLeft = 0
             root.sessionTotal = 0
             root.sessionPaused = false
+            root.sessionStopAt = 0
         }
     }
 
@@ -399,6 +405,33 @@ BarWidget {
                         text: modelData + "m"
                         onClicked: root.startQuick(modelData)
                     }
+                }
+            }
+
+            Text {
+                visible: root.sessionStopAt > 0
+                width: parent.width
+                textFormat: Text.PlainText
+                text: strings.t("Arrêt à %1").arg(Qt.formatTime(new Date(root.sessionStopAt * 1000), "HH:mm"))
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+            }
+
+            Row {
+                visible: root.hasSessionTimer
+                width: parent.width
+                spacing: Style.space(6)
+
+                Button {
+                    width: Math.floor((popupColumn.width - Style.space(6)) / 2)
+                    text: root.sessionPaused ? strings.t("Reprendre") : strings.t("Pause")
+                    onClicked: root.sessionCommand(root.sessionPaused ? "resume" : "pause")
+                }
+                Button {
+                    width: Math.floor((popupColumn.width - Style.space(6)) / 2)
+                    text: root.stopLabel()
+                    onClicked: root.sessionCommand(root.sessionStopAt > 0 ? "continue" : "stop")
                 }
             }
 
