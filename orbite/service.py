@@ -13,6 +13,7 @@ import time
 import traceback
 from pathlib import Path
 
+from . import lock as system_lock
 from .core import Engine, clean, day, number
 from .desktop import DATA, RUNTIME, SOCK, Desktop, hypr, hypr_available, is_self, setup, theme
 
@@ -43,6 +44,7 @@ def handle(d, action, p):
             "browsers": d.connected_browsers(),
             "idleAvailable": bool(d.idler and d.idler.poll() is None),
             "warning": d.warning,
+            "guard": bool(d.guard and d.guard.ok),
             "hypr": hypr_available(),
         }
     if action == "apps":
@@ -96,6 +98,7 @@ def serve():
         return
     e = Engine(DATA / "history.sqlite3")
     d = Desktop(e)
+    d.guard = system_lock.Guard(e)
     if not e.live:
         d.restore()
     stop = False
@@ -122,6 +125,7 @@ def serve():
                     # A desktop fault must not take the control socket down.
                     try:
                         d.tick(now - previous, observe=True)
+                        d.guard.sync()
                     except Exception:
                         traceback.print_exc()
                     previous = now
@@ -155,6 +159,7 @@ def serve():
                         if not isinstance(a, str) or not isinstance(p, dict):
                             raise ValueError("Requête invalide.")
                         msg = {"ok": handle(d, a, p)}
+                        d.guard.sync(a in ("stop", "keepGoing", "start", "quickStart"))
                     except (ValueError, KeyError, TypeError, TimeoutError) as ex:
                         msg = {"error": str(ex)}
                     except Exception:

@@ -27,7 +27,34 @@ SOCIAL_DOMAINS = [
     "tiktok.com",
     "reddit.com",
     "linkedin.com",
+    "threads.net",
+    "threads.com",
+    "snapchat.com",
+    "pinterest.com",
+    "bsky.app",
+    "discord.com",
 ]
+
+# Adresses annexes d'un même réseau, utiles au blocage de tout l'ordinateur.
+SOCIAL_ALIASES = {
+    "x.com": ["twitter.com", "twimg.com"],
+    "youtube.com": [
+        "youtu.be",
+        "youtube-nocookie.com",
+        "googlevideo.com",
+        "youtubei.googleapis.com",
+    ],
+    "instagram.com": ["cdninstagram.com"],
+    "facebook.com": ["fb.com", "fb.watch"],
+    "tiktok.com": ["tiktokv.com", "tiktokcdn.com"],
+    "reddit.com": ["redd.it"],
+    "linkedin.com": ["licdn.com", "lnkd.in"],
+    "pinterest.com": ["pinterest.fr", "pin.it"],
+    "discord.com": ["discord.gg", "discordapp.com"],
+}
+
+# Délai entre la demande d'arrêt et la levée du blocage.
+STOP_WAIT = 600
 
 CREATOR_EXCEPTIONS = [
     "studio.youtube.com",
@@ -63,6 +90,11 @@ DEFAULT_PRESETS = [
         exclude=list(CREATOR_EXCEPTIONS),
     ),
 ]
+
+
+NET_DOMAIN = re.compile(
+    r"(?=.{4,100}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]+"
+)
 
 
 def clean(s, n=140, optional=False):
@@ -123,6 +155,19 @@ def is_site_rule(rule):
     if "." not in rule:
         return False
     return not re.match(r"^(org|com|io|dev|net|app)\.", rule, re.I)
+
+
+def covers(domain, name):
+    return name == domain or name.endswith("." + domain)
+
+
+def social_of(rule):
+    """Réseau social visé par une règle de site, ou chaîne vide."""
+    name = hostname(rule.lstrip("=").rstrip("*"))
+    for d in SOCIAL_DOMAINS:
+        if any(covers(x, name) for x in (d, *SOCIAL_ALIASES.get(d, []))):
+            return d
+    return ""
 
 
 def video(url):
@@ -262,6 +307,14 @@ class Engine:
         self.s["settings"] = {**DEFAULTS, **self.s["settings"]}
         if not isinstance(self.s.get("presets"), list):
             self.s["presets"] = [dict(p) for p in DEFAULT_PRESETS]
+        # Les réseaux ajoutés depuis rejoignent une seule fois le profil enregistré.
+        if self.s.get("social_version", 1) < 2:
+            for p in self.s["presets"]:
+                if p.get("id") == "preset-nosocial":
+                    p["blocked_sites"] = list(
+                        dict.fromkeys(p.get("blocked_sites", []) + SOCIAL_DOMAINS)
+                    )
+            self.s["social_version"] = 2
         self.last = None
         self.last_block = ("", 0)
         self.dirty = False
@@ -302,6 +355,8 @@ class Engine:
         now = time.time() if now is None else now
         if r and r["status"] == "running" and r["until"] <= now:
             self.finish("Durée atteinte", r["until"])
+        elif r and r.get("stopAt") and r["stopAt"] <= now:
+            self.finish(r.get("stopReason") or "Arrêt anticipé", r["stopAt"])
         pending = self.s["limits"]
         keep = [x for x in pending if not x.get("until") or now < x["until"]]
         if keep != pending:
@@ -322,8 +377,22 @@ class Engine:
             elapsed=elapsed,
             paused=max(0, round(now - r["started"]) - elapsed),
         )
+        r.pop("stopAt", None)
+        r.pop("stopReason", None)
+        # Un minuteur lancé depuis la barre se range seul, sans bilan à remplir.
+        if r.get("quick"):
+            self._archive("done" if reason == "Durée atteinte" else "partial")
         self._bump()
         self.save()
+
+    def _archive(self, outcome):
+        rec = self.s["session"]
+        rec["result"] = outcome
+        for t in self.s["tasks"]:
+            if t["id"] == rec["task"]:
+                t["done"] = outcome == "done"
+        self.s["history"].insert(0, rec)
+        self.s["session"] = None
 
     def _clean_list(self, values, limit=60):
         if not isinstance(values, list) or len(values) > limit:
@@ -416,6 +485,9 @@ class Engine:
                 raise ValueError("Tâche déjà terminée.")
             self._start_task(t, now)
         elif action == "quickStart":
+            quick = p.get("quick") is True
+            if quick and s["session"] and not r:
+                self._archive("retry")
             if s["session"]:
                 raise ValueError("Une session ou un bilan reste ouvert.")
             preset = lookup(s["presets"], p["presetId"]) if p.get("presetId") else None
@@ -454,6 +526,8 @@ class Engine:
                 priority=bool(p.get("priority", False)),
             )
             self._start_task(task, now)
+            if quick:
+                s["session"]["quick"] = True
             result = s["session"]
         elif action == "savePreset":
             mode = p.get("mode", "strict")
@@ -496,7 +570,17 @@ class Engine:
             r.update(status="running", until=now + r["left"])
             self._bump()
         elif action == "stop":
-            self.finish(clean(p.get("reason", "Arrêt anticipé")), now)
+            if not r:
+                raise ValueError("Pas de session active.")
+            if not r.get("stopAt"):
+                r["stopReason"] = clean(p.get("reason", "Arrêt anticipé"))
+                r["stopAt"] = now + STOP_WAIT
+                self._bump()
+            result = r["stopAt"]
+        elif action == "keepGoing" and r:
+            r.pop("stopAt", None)
+            r.pop("stopReason", None)
+            self._bump()
         elif action == "review" and s["session"] and not r:
             rec = s["session"]
             if p["result"] not in ["done", "partial", "retry"]:
@@ -521,6 +605,8 @@ class Engine:
             n = lookup(s["notes"], p["id"])
             n["done"] = not n["done"]
         elif action == "exception" and r:
+            if social_of(resource(p["target"])):
+                raise ValueError("Réseau social verrouillé jusqu’à la fin de la session.")
             r["extras"].append(
                 dict(
                     target=resource(p["target"]),
@@ -679,6 +765,56 @@ class Engine:
             exclude_sites=exclude_sites,
             strict_youtube=strict_youtube,
         )
+
+    def network(self, now=None):
+        """Domaines à bloquer sur tout l'ordinateur : verrou de session, puis limites."""
+        now = time.time() if now is None else now
+        r = self.live
+
+        def expand(names):
+            out = []
+            for n in names:
+                out += [n, *SOCIAL_ALIASES.get(n, [])]
+            return [d for d in dict.fromkeys(out) if NET_DOMAIN.fullmatch(d)]
+
+        def plain(rules):
+            return [hostname(x.lstrip("=").rstrip("*")) for x in rules if is_site_rule(x)]
+
+        def holes(names, free):
+            return [
+                f for f in dict.fromkeys(free) if any(covers(d, f) and d != f for d in names)
+            ]
+
+        session = None
+        if r:
+            strict = r.get("mode", "strict") == "strict"
+            free = plain(r["resources"] if strict else r.get("exclude", []))
+            wanted = list(SOCIAL_DOMAINS)
+            if not strict:
+                wanted += [d for d in plain(r.get("blocked_sites", [])) if d not in wanted]
+            # Un réseau choisi avant le départ pour la tâche reste ouvert.
+            opened = {
+                d for d in SOCIAL_DOMAINS if {d, *SOCIAL_ALIASES.get(d, [])} & set(free)
+            }
+            names = expand([d for d in wanted if d not in opened and d not in free])
+            until = now + r["left"] if r["status"] == "paused" else r["until"]
+            session = dict(domains=names, allow=holes(names, free), until=until)
+        midnight = datetime.combine(date.today() + timedelta(days=1), datetime.min.time())
+        soft, free = {}, []
+        limits = {(x["target"], x["kind"]): x for x in self.s["limits"]}
+        for item in self.policy()["blocked_sites"]:
+            if item["reason"] not in ("Blocage temporaire", "Limite quotidienne"):
+                continue
+            hold = limits.get((item["rule"], "hold"))
+            end = (
+                hold["until"]
+                if hold and item["reason"] == "Blocage temporaire"
+                else midnight.timestamp()
+            )
+            for d in expand(plain([item["rule"]])):
+                soft[d] = max(soft.get(d, 0), end)
+            free += plain(item["exclude"])
+        return dict(session=session, soft=soft, soft_allow=holes(soft, free))
 
     def session_allows_sites(self):
         r = self.live

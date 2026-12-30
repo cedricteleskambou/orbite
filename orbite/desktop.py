@@ -233,6 +233,7 @@ class Desktop:
         self.idler = None
         self.idle = False
         self.warning = ""
+        self.guard = None
         self.event_sock = None
         self._event_buf = b""
         self._last_probe = time.monotonic()
@@ -506,7 +507,7 @@ class Desktop:
         e.tick()
         if not e.live and s["pending_restore"]:
             self.restore()
-        if old and not e.live:
+        if old and not e.live and s["session"]:
             launcher()
         mono = time.monotonic()
         if mono - self._last_probe >= 10:
@@ -621,6 +622,7 @@ class Desktop:
             left=round((r or {}).get("left", 0)) if (r and r["status"] == "paused") else 0,
             total=int((r or {}).get("minutes", 0)) * 60 if r else 0,
             mode=(r or {}).get("mode", "") if r else "",
+            stopAt=(r or {}).get("stopAt", 0),
         )
         if out != self.last_status:
             tmp = RUNTIME / "status.tmp"

@@ -14,13 +14,61 @@ def main():
         return serve()
     if action == "native":
         return native()
-    if action == "stop":
-        return request("stop", {"reason": "Sortie de secours"})
+    if action in ("focus", "stop", "continue", "pause", "resume"):
+        return control(action, sys.argv[2:])
     if action == "status":
         print(json.dumps(request("status"), ensure_ascii=False))
         return
     if action not in ("show", "capture", "smoke"):
-        raise SystemExit("orbite [show|capture|service|stop|status|smoke]")
+        raise SystemExit(
+            "orbite [show|capture|service|focus [minutes]|pause|resume|stop|continue|status|smoke]"
+        )
+    ensure_service(action)
+    from .ui import run
+
+    return run(action)
+
+
+def notify(text):
+    try:
+        subprocess.run(
+            ["notify-send", "-a", "Orbite", "Orbite", text],
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def control(action, args):
+    """Commandes de la barre et du terminal ; le résultat est toujours annoncé."""
+    ensure_service(action)
+    try:
+        if action == "focus":
+            minutes = int(args[0]) if args else 25
+            request(
+                "quickStart",
+                dict(presetId="preset-nosocial", title="Minuteur", minutes=minutes, quick=True),
+            )
+            text = f"Focus de {minutes} min : réseaux sociaux bloqués."
+        elif action == "stop":
+            left = max(0, round((request("stop", {"reason": "Arrêt anticipé"}) - time.time()) / 60))
+            text = f"Arrêt demandé : le blocage sera levé dans {left} min au plus."
+        elif action == "continue":
+            request("keepGoing")
+            text = "Arrêt annulé, la session continue."
+        else:
+            request(action)
+            text = "Pause : le blocage reste actif." if action == "pause" else "Session reprise."
+    except (ValueError, OSError) as ex:
+        notify(str(ex))
+        raise SystemExit(f"orbite : {ex}")
+    notify(text)
+    print(text)
+
+
+def ensure_service(action):
     try:
         request("status")
     except OSError:
@@ -42,9 +90,6 @@ def main():
                 break
             except OSError:
                 time.sleep(0.08)
-    from .ui import run
-
-    return run(action)
 
 
 if __name__ == "__main__":
