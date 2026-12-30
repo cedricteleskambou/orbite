@@ -79,7 +79,7 @@ systemctl --user restart orbite.service
 
 Vérifier le nom de classe ou le domaine dans la liste des accès. Une règle quotidienne ou un blocage temporaire est prioritaire. Une exception de session, avec justification, donne accès à une ressource oubliée.
 
-La commande de secours arrête la session depuis un terminal (ou **Sortie de secours** dans le menu). `orbite status` affiche le statut et peut révéler le nom de la tâche sur un écran partagé.
+La commande `orbite stop` demande l’arrêt depuis un terminal (ou **Demander l’arrêt** dans le menu). Le blocage est levé dix minutes plus tard et `orbite continue` annule la demande. `orbite status` affiche le statut et peut révéler le nom de la tâche sur un écran partagé.
 
 ```sh
 orbite stop
@@ -94,7 +94,7 @@ systemctl --user stop orbite.service
 
 ## Limites connues
 
-Le blocage aide à revenir à la tâche ; il n’est pas une barrière de sécurité. Une extension désactivée, une fenêtre privée, un autre navigateur ou l’arrêt du service le contournent. Détails dans le [guide de confidentialité](CONFIDENTIALITE.md).
+Avec le [garde système](GARDE.md), les réseaux sociaux restent bloqués dans tous les navigateurs, même si le service Orbite est arrêté. Sans lui, une extension désactivée, une fenêtre privée, un autre navigateur ou l’arrêt du service contournent le blocage. Détails dans le [guide de confidentialité](CONFIDENTIALITE.md).
 
 ## Préparer un signalement
 

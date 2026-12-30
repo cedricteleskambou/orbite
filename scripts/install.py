@@ -214,7 +214,7 @@ def desktop_entry():
         "Name=Capture rapide\n"
         f"Exec={exe} capture\n\n"
         "[Desktop Action stop]\n"
-        "Name=Sortie de secours\n"
+        "Name=Demander l’arrêt (10 min)\n"
         f"Exec={exe} stop\n"
     )
 

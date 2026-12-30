@@ -12,5 +12,8 @@
   "Arrêter": "Stop",
   "Ouvrir Orbite": "Open Orbite",
   "Capture rapide": "Quick capture",
-  "Clic gauche : minuteur · Clic droit : capture": "Left click: timer · Right click: capture"
+  "Clic gauche : minuteur · Clic droit : capture": "Left click: timer · Right click: capture",
+  "Arrêter (10 min)": "Stop (10 min)",
+  "Annuler l’arrêt": "Cancel stop",
+  "Arrêt à %1": "Stops at %1"
 }

@@ -64,11 +64,14 @@ class LocalService(unittest.TestCase):
         self.assertEqual(state["notes"][0]["text"], "Relire le chapitre")
         self.call("resume")
         self.call("stop")
-        self.call("review", result="partial")
+        self.stop()
+        self.start()
         state = self.call("state")
-        self.assertEqual(len(state["history"]), 1)
-        self.assertFalse(state["tasks"][0]["done"])
-        self.assertFalse(state["session"])
+        self.assertEqual(state["session"]["status"], "running")
+        self.assertGreater(state["session"]["stopAt"], time.time() + 590)
+        self.assertFalse(state["guard"])
+        self.call("keepGoing")
+        self.assertNotIn("stopAt", self.call("state")["session"])
 
     def test_native_transport(self):
         self.call("limit", target="example.org", kind="hold", value=60)
