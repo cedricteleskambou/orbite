@@ -4,6 +4,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import tempfile
 import os
 import re
 import unittest
@@ -74,6 +75,17 @@ class NativeBridge(unittest.TestCase):
         self.inst = load_installer()
 
     def test_host_manifests_are_strict(self):
+        # Le résultat ne dépend pas du garde éventuellement installé sur cet ordinateur.
+        id_file = tempfile.NamedTemporaryFile("w")
+        self.addCleanup(id_file.close)
+        self.inst.MANAGED_ID = Path(id_file.name)
+        id_file.write("a" * 32)
+        id_file.flush()
+        self.assertEqual(
+            json.loads(self.inst.native_manifest("chromium"))["allowed_origins"],
+            [f"chrome-extension://{i}/" for i in (self.inst.CHROMIUM_ID, "a" * 32)],
+        )
+        self.inst.MANAGED_ID = Path("/inexistant")
         chromium = json.loads(self.inst.native_manifest("chromium"))
         gecko = json.loads(self.inst.native_manifest("gecko"))
         for m in (chromium, gecko):
