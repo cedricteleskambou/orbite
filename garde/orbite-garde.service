@@ -1,0 +1,27 @@
+[Unit]
+Description=Garde d'Orbite : blocage des réseaux sociaux sur tout l'ordinateur
+After=network-pre.target systemd-resolved.service ufw.service docker.service
+Wants=systemd-resolved.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+Environment=ORBITE_UID=@UID@
+ExecStart=/usr/bin/python3 -I /usr/local/lib/orbite/garde.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+KillMode=mixed
+RuntimeDirectory=orbite-garde
+RuntimeDirectoryMode=0755
+StateDirectory=orbite-garde
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
