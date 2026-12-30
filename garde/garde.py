@@ -312,6 +312,19 @@ def sink():
     threading.Thread(target=loop, daemon=True).start()
 
 
+def handlers():
+    """Programmes installés qui déclarent ouvrir les pages web, donc aussi les futurs navigateurs."""
+    names = set()
+    for path in Path("/usr/share/applications").glob("*.desktop"):
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        if "x-scheme-handler/https" in text and (m := re.search(r"^Exec=(\S+)", text, re.M)):
+            names.add(os.path.basename(m[1].strip('"'))[:15])
+    return names
+
+
 class System:
     def __init__(self):
         self.done = None  # règles effectivement en place
@@ -348,13 +361,19 @@ class System:
                 expr += ["or"] if expr else []
                 expr += ["dst", f"[{t}]" if ":" in t and "[" not in t else t]
             run("ss", "-K", "-H", "-t", "-n", "(", *expr, ")")
+        # Un navigateur garde ses connexions ouvertes : toutes sont coupées, puis se rétablissent
+        # seules pour les sites permis.
+        names = handlers()
         ok, out = run("ss", "-H", "-t", "-n", "-p", "state", "established")
         for line in out.splitlines() if ok else []:
             part = line.split()
-            if len(part) < 5 or not BROWSERS.search(part[4]):
+            if len(part) < 5:
+                continue
+            owners = re.findall(r'"([^"]+)"', part[4])
+            if not any(BROWSERS.search(o) or o in names for o in owners):
                 continue
             host, _, port = part[3].rpartition(":")
-            if port in ("443", "80") or host.startswith(("127.", "[::1]", "[::ffff:127.")):
+            if host.startswith(("127.", "[::1]", "[::ffff:127.")):
                 continue
             run("ss", "-K", "-H", "-t", "-n", "dst", host, "dport", "=", ":" + port)
 

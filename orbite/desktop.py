@@ -181,6 +181,7 @@ def family(name):
     if text.startswith("chrome-") and "__" in text:
         return "Chromium"
     for key, label in [
+        ("ardia", "Ardia"),
         ("zen", "Zen"),
         ("firefox", "Firefox"),
         ("brave", "Brave"),
@@ -426,7 +427,7 @@ class Desktop:
                     self.tabs.pop(k, None)
             return {}
         agent = p.get("browser")
-        if agent not in ("Zen", "Firefox", "Brave", "Chromium", "Chrome", "Edge", "Vivaldi"):
+        if agent not in ("Zen", "Firefox", "Brave", "Chromium", "Chrome", "Edge", "Vivaldi", "Ardia"):
             raise ValueError("Navigateur inconnu.")
         key = str(p.get("instance", ""))[:64]
         if not key:
@@ -436,11 +437,11 @@ class Desktop:
         label = self.profile(agent, key)
         self.bridges[key] = (mono, agent, proc_pids, label)
         if p.get("hello"):
-            return {"policy": self.e.policy()}
+            return {"policy": self.e.policy(label)}
         if p.get("hidden"):
             self.tabs.pop(key, None)
             self.hidden_tabs[key] = (mono, agent, proc_pids, label)
-            return {"policy": self.e.policy()}
+            return {"policy": self.e.policy(label)}
         self.hidden_tabs.pop(key, None)
         url = p.get("url", "")
         if not isinstance(url, str) or len(url) > 16384:
@@ -462,9 +463,10 @@ class Desktop:
             and self.e.live.get("mode", "strict") == "strict"
             and host in ("youtube.com", "m.youtube.com", "youtu.be")
             and not reason
+            and not self.e.browser_open(label)
             and not any(k in ("youtube.com", "youtu.be", "=youtube.com") for k in self.e.live["resources"])
         )
-        return {"blocked": reason, "strict": strict, "policy": self.e.policy()}
+        return {"blocked": reason, "strict": strict, "policy": self.e.policy(label)}
 
     def profile(self, agent, key):
         """Libellé stable par profil : « Zen » pour le premier, « Zen 2 » ensuite.
@@ -558,6 +560,7 @@ class Desktop:
             return
         if src:
             wpid = win.get("pid")
+            allow_sites = e.session_allows_sites() or e.browser_open(src)
             # Bloquer la navigation privée en session active ou quand des limites web existent.
             hidden_match = [
                 v
@@ -580,7 +583,7 @@ class Desktop:
             if selected:
                 _, _, target, _, _, src = max(selected)
                 if not target:
-                    if e.live and not e.session_allows_sites():
+                    if e.live and not allow_sites:
                         e.deny(name, "Hors de la tâche")
                         self.protect()
                     else:
@@ -588,13 +591,13 @@ class Desktop:
                     return
                 kind = "site"
             elif self.bridge_for(win, src):
-                if e.live and not e.session_allows_sites():
+                if e.live and not allow_sites:
                     e.deny(name, "Hors de la tâche")
                     self.protect()
                     return
                 if mono - self.last_win_at < FOCUS_GRACE:
                     return
-                if e.live and e.session_allows_sites():
+                if e.live and allow_sites:
                     e.last = None
                     return
         reason = e.blocked(kind, target, src or "Omarchy")
