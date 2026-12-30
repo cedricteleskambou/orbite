@@ -12,6 +12,6 @@
     "description": "Focus",
     "category": "Tools",
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaultSection": "left"
   }
 }

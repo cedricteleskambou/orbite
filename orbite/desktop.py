@@ -619,6 +619,7 @@ class Desktop:
             until=(r or {}).get("until", 0),
             paused=bool(r and r["status"] == "paused"),
             left=round((r or {}).get("left", 0)) if (r and r["status"] == "paused") else 0,
+            total=int((r or {}).get("minutes", 0)) * 60 if r else 0,
             mode=(r or {}).get("mode", "") if r else "",
         )
         if out != self.last_status:
