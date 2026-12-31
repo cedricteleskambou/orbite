@@ -1734,6 +1734,74 @@ button.preset:hover:not(:disabled) {
   border-color: var(--hi);
   background: var(--soft);
 }
+/* Limite quotidienne par réseau (lecture seule). */
+.nets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 28px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.net {
+  padding: 9px 0;
+  min-width: 0;
+}
+.netline {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.netline span {
+  overflow-wrap: anywhere;
+}
+.netline small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  text-align: right;
+}
+.net .track {
+  height: 4px;
+}
+.net .track i {
+  background: var(--hi);
+}
+.net.done .netline small {
+  color: var(--ink);
+  font-weight: 760;
+}
+.net.done svg {
+  color: var(--warm);
+}
+.net.done .track i {
+  background: var(--warm);
+}
+.unlock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding: 12px 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+.unlock p {
+  flex: 1 1 260px;
+}
+.subhead.dayrules {
+  margin-top: 22px;
+}
+@media (max-width: 670px) {
+  .nets {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

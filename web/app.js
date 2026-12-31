@@ -761,6 +761,107 @@ function stats() {
     "</div>"
   );
 }
+// Limite quotidienne fixe, tenue par le garde : lecture seule, aucun réglage.
+function dailyLimits() {
+  const d = S.daily || {},
+    title = "15 min par jour et par réseau";
+  if (!d.nets?.length)
+    return section(
+      title,
+      '<p class="hint">Limite quotidienne inactive : le garde de l’ordinateur ne répond pas.</p>',
+    );
+  const nets = join(
+    d.nets.map((n) => {
+      const done = (d.blocked || []).includes(n.id),
+        used = done ? d.limit : Math.min(d.limit, Math.max(0, n.used)),
+        left = Math.ceil((d.limit - used) / 60),
+        text = done
+          ? "Terminé · retour à minuit"
+          : left + (left > 1 ? " min restantes" : " min restante");
+      return (
+        '<li class="net' +
+        (done ? " done" : "") +
+        '"><div class="netline"><span>' +
+        esc(n.name) +
+        "</span><small>" +
+        (done ? ico("Ban", 13) : "") +
+        esc(text) +
+        '</small></div><div class="track" role="progressbar" aria-label="' +
+        esc(n.name) +
+        '" aria-valuemin="0" aria-valuemax="' +
+        esc(d.limit) +
+        '" aria-valuenow="' +
+        esc(Math.floor(used)) +
+        '" aria-valuetext="' +
+        esc(text) +
+        '"><i style="width:' +
+        (100 * used) / d.limit +
+        '%"></i></div></li>'
+      );
+    }),
+  );
+  return section(
+    title,
+    '<ul class="nets">' + nets + "</ul>" + unlockLine(d),
+  );
+}
+function unlockLine(d) {
+  if (d.open > 0)
+    return (
+      '<div class="unlock"><p>Limites levées jusqu’au ' +
+      esc(
+        new Date(d.open * 1000).toLocaleString("fr", {
+          day: "numeric",
+          month: "long",
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      ) +
+      ".</p></div>"
+    );
+  let text =
+    "Déblocage : " + d.need + " saisies du mot de passe, espacées de 8 h.";
+  if (d.codes > 0) {
+    text += " Saisie " + d.codes + " sur " + d.need + " faite.";
+    const next = moment(d.next),
+      late = moment(d.late);
+    text +=
+      " Prochaine possible " +
+      (d.next > now()
+        ? (next.day ? next.day + " " : "") + "à " + next.time
+        : "maintenant") +
+      (d.late
+        ? ", avant " + late.time + (late.day ? " (" + late.day + ")" : "")
+        : "") +
+      ".";
+  }
+  return (
+    '<div class="unlock"><p>' +
+    esc(text) +
+    "</p>" +
+    btn("Saisir le mot de passe", "unlockCode", "", "quiet", d.next > now()) +
+    "</div>"
+  );
+}
+// Heure et jour (vide pour aujourd’hui) d’un instant en secondes.
+function moment(ts) {
+  const date = new Date(ts * 1000),
+    tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return {
+    time: date.toLocaleTimeString("fr", {
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
+    day:
+      date.toDateString() === new Date().toDateString()
+        ? ""
+        : date.toDateString() === tomorrow.toDateString()
+          ? "demain"
+          : "le " +
+            date.toLocaleDateString("fr", { day: "numeric", month: "short" }),
+  };
+}
 function limits() {
   const hasSocial = S.limits.some(
     (x) =>
@@ -769,7 +870,8 @@ function limits() {
       x.until > now(),
   );
   return (
-    '<div class="subhead"><p class="short">Les limites quotidiennes repartent à zéro à minuit.</p><div class="flex">' +
+    dailyLimits() +
+    '<div class="subhead dayrules"><p class="short">Les limites quotidiennes repartent à zéro à minuit.</p><div class="flex">' +
     btn(
       ico("LockKeyhole", 16) +
         (hasSocial ? "Lever blocage social" : "Bloquer réseaux sociaux (1 h)"),
@@ -1169,6 +1271,13 @@ function paintCapture() {
   $("#capline").textContent = captureLine();
 }
 function tick() {
+  // Le délai avant la saisie suivante expire sans que l’état ne change.
+  if (
+    page === 5 &&
+    S?.daily?.next <= now() &&
+    root.querySelector('[data-do="unlockCode"]:disabled')
+  )
+    render();
   if (S?.session?.stopAt && stage !== 4) {
     const left = S.session.stopAt - now(),
       s = $("#stopclock");
@@ -1791,6 +1900,12 @@ const actions = {
       );
     }
   },
+  unlockCode: () =>
+    call(
+      "unlockCode",
+      {},
+      "Fenêtre du mot de passe ouverte. La saisie est comptée dès qu’elle est acceptée.",
+    ),
   hold: () => limitEditor(""),
   limitFor: (name) => limitEditor(name),
   removeLimit: (id) => call("removeLimit", { id }, "Limite supprimée."),

@@ -6,7 +6,7 @@ import socket
 import time
 from pathlib import Path
 
-from .desktop import RUNTIME
+from .desktop import RUNTIME, command
 
 GUARD = Path("/run/orbite-garde/control")
 EVERY = 5
@@ -36,6 +36,25 @@ class Guard:
         self.live = None
         self.soft = {}
         self.ok = False
+        self.told = {}
+
+    def watch(self, desktop):
+        """Chaque seconde : signale les réseaux affichés et relit le temps restant."""
+        if not reachable():
+            self.e.daily = {}
+            return
+        try:
+            self.e.daily = ask("seen", desktop.witness()).get("daily", {})
+        except (OSError, ValueError):
+            return
+        for n in self.e.daily.get("nets", []):
+            left = self.e.daily["limit"] - n["used"]
+            step = 2 if n["id"] in self.e.daily["blocked"] else 1 if left <= 120 else 0
+            before, self.told[n["id"]] = self.told.get(n["id"], step), step
+            if step > before:
+                end = "terminé pour aujourd’hui, retour à minuit."
+                text = f"{n['name']} : " + (end if step == 2 else "encore 2 min aujourd’hui.")
+                command("notify-send", "-a", "Orbite", "Orbite", text)
 
     def sync(self, force=False):
         mono = time.monotonic()
