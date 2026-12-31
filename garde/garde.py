@@ -19,8 +19,12 @@ import threading
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import limite  # noqa: E402
+
 UID = int(os.environ.get("ORBITE_UID", "1000"))
 STATE = Path("/var/lib/orbite-garde/state.json")
+DAILY = Path("/var/lib/orbite-garde/limite.json")
 SOCK = Path("/run/orbite-garde/control")
 DELEGATES = Path("/run/systemd/dns-delegate.d")
 SINK = "127.0.77.1"
@@ -183,20 +187,24 @@ class Lock:
             active=self.active(now), until=s["until"], release=s["release"], soft=len(s["soft"])
         )
 
-    def effective(self, now):
-        """(bloqués, exceptions) : une exception vaut si aucune règle active ne la contredit."""
+    def effective(self, now, daily=()):
+        """(bloqués, exceptions) : une exception vaut si aucune règle active ne la contredit.
+
+        daily : domaines dont le temps du jour est épuisé."""
         self.expire(now)
         s = self.s
         hard = s["domains"] if self.active(now) else []
         soft = list(s["soft"])
-        blocked = tuple(sorted(set(hard) | set(soft)))
+        blocked = tuple(sorted(set(hard) | set(soft) | set(daily)))
         if not blocked:
             return (), ()
         allow = set(ALWAYS_ALLOW)
-        for a in set(s["allow"]) | set(s["soft_allow"]):
+        for a in set(s["allow"]) | set(s["soft_allow"]) | set(limite.FREE if daily else ()):
             if any(covers(d, a) for d in hard) and a not in s["allow"]:
                 continue
             if any(covers(d, a) for d in soft) and a not in s["soft_allow"]:
+                continue
+            if any(covers(d, a) for d in daily) and a not in limite.FREE:
                 continue
             allow.add(a)
         # Une exception égale à un domaine bloqué, ou plus large, n'a pas de sens ici.
@@ -216,13 +224,38 @@ def firewall(blocked, allow, v6=False):
     unreach = "-j REJECT --reject-with " + (
         "icmp6-port-unreachable" if v6 else "icmp-port-unreachable"
     )
+    start = 48 if v6 else 28  # début des données d'un paquet UDP
+    # Sans blocage, seul ce qui cacherait le nom du site est refusé, et seulement ici :
+    # ouverture QUIC et résolveurs chiffrés. Un VPN sur le même port n'est pas touché.
+    watch = [
+        f"-A {CHAIN_OUT} -p udp --dport 443 -m length --length {start + 1200}:65535 "
+        f"-m string --algo kmp --from {start + 1} --to {start + 5} --hex-string \"|{quic}|\" "
+        + unreach
+        for quic in ("00000001", "6b3343cf")
+    ] + [
+        f"-A {CHAIN_OUT} -p tcp --dport 443 -d {DOH_V6 if v6 else DOH_V4} {reset}",
+    ]
     lines = [
         "*filter",
         f":{CHAIN} - [0:0]",
         f":{CHAIN_OUT} - [0:0]",
+        # Copie des ouvertures de connexion chiffrée vers le compteur quotidien.
+        f"-A {CHAIN_OUT} -p tcp -m length --length 200:65535 -m string --algo kmp "
+        f"--from 40 --to 120 --hex-string \"|1603|\" -j NFLOG --nflog-group {limite.GROUP}",
         f"-A {CHAIN_OUT} -o lo -j RETURN",
         f"-A {CHAIN_OUT} -m owner --uid-owner {RESOLVER} -j RETURN",
+        *([] if blocked else watch),
         f"-A {CHAIN_OUT} -j {CHAIN}",
+    ]
+    if not blocked:
+        return "\n".join([*lines, "COMMIT", ""])
+    lines += [
+        # Paquets d'un VPN WireGuard : le trafic qu'il transporte est filtré avant d'y entrer.
+        *(
+            f"-A {CHAIN} -p udp --dport 443 -m string --algo kmp --from {start} --to {start + 4} "
+            f"--hex-string \"|0{n}000000|\" -j RETURN"
+            for n in range(1, 5)
+        ),
         # QUIC masque le nom du site : les navigateurs repassent en connexion classique.
         f"-A {CHAIN} -p udp --dport 443 {unreach}",
         f"-A {CHAIN} -p udp -m multiport --dports 53,853 {unreach}",
@@ -325,6 +358,10 @@ def handlers():
     return names
 
 
+def is_browser(name):
+    return bool(BROWSERS.search(name)) or name in handlers()
+
+
 class System:
     def __init__(self):
         self.done = None  # règles effectivement en place
@@ -409,7 +446,7 @@ class System:
 
     def enforce(self, want):
         blocked, allow = want
-        fresh = self.done != want
+        fresh = bool(set(blocked) - set(self.done[0] if self.done else ()))
         known = self.addresses(blocked) if fresh else set()
         ok = True
         for tool, v6 in (("iptables-restore", False), ("ip6tables-restore", True)):
@@ -436,6 +473,8 @@ class System:
             nets = [n for d, group in SHARED_NETS.items() if d in blocked for n in group]
             self.cut(known | set(nets))
             log(f"blocage actif : {len(blocked)} domaines" if ok else "blocage incomplet")
+        elif not blocked:
+            log("surveillance active" if ok else "surveillance incomplète")
 
     def clear(self):
         had = False
@@ -463,17 +502,28 @@ class System:
             log("blocage levé")
 
 
-def answer(lock, client):
+def answer(lock, daily, client):
     """Une demande par connexion, réservée à l'utilisateur de la session."""
     client.settimeout(1)
     raw = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-    if struct.unpack("3i", raw)[1] not in (0, UID):
+    peer = struct.unpack("3i", raw)[1]
+    if peer not in (0, UID):
         return
     try:
         op, p = json.loads(client.makefile("rb").readline(65536))
         if not isinstance(op, str) or not isinstance(p, dict):
             raise ValueError("Demande invalide.")
-        msg = {"ok": lock.apply(op, p, time.time())}
+        now = daily.now(time.time(), time.clock_gettime(time.CLOCK_BOOTTIME), limite.synced())
+        if op == "seen":
+            daily.seen(p, time.monotonic())
+        elif op == "code":
+            # Seul l'assistant lancé après la saisie du mot de passe a ce droit.
+            if peer != 0:
+                raise ValueError("Mot de passe administrateur requis.")
+            daily.code(now)
+        else:
+            lock.apply(op, p, time.time())
+        msg = {"ok": {**lock.apply("status", {}, time.time()), "daily": daily.status(now)}}
     except (ValueError, TypeError, OSError) as ex:
         msg = {"error": str(ex)}
     try:
@@ -486,8 +536,11 @@ def main():
     os.umask(0o077)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     lock = Lock(STATE)
+    daily = limite.Daily(DAILY)
     system = System()
     sink()
+    traffic = limite.Traffic(is_browser)
+    traffic.start()
     stop = []
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.append(1))
@@ -498,33 +551,72 @@ def main():
     SOCK.chmod(0o600)
     srv.listen(16)
     srv.settimeout(1)
-    checked = 0.0
-    want = lock.effective(time.time())
-    if not want[0]:
-        system.clear()  # restes éventuels d'un arrêt brutal
+    checked = saved = 0.0
+    last = time.monotonic()
+    system.clear()  # restes éventuels d'un arrêt brutal
     log("garde prêt")
     while not stop:
         try:
             client, _ = srv.accept()
             with client:
-                answer(lock, client)
+                answer(lock, daily, client)
         except OSError:
             pass
-        want = lock.effective(time.time())
-        if not want[0]:
+        mono = time.monotonic()
+        now = daily.now(time.time(), time.clock_gettime(time.CLOCK_BOOTTIME), limite.synced())
+        if mono - last >= 1:
+            at, _, studio, blind = daily.report
+            seen = traffic.poll(mono, mono - at < limite.FRESH, studio, blind)
+            ended = daily.add(seen, mono - last, now, mono)
+            last = mono
+            if ended or mono - saved > 15:
+                daily.save()
+                saved = mono
+        want = lock.effective(time.time(), daily.closed(now))
+        if not want[0] and daily.opened(now):
             if system.done or system.files:
                 system.clear()
         elif system.done != want:
             system.enforce(want)
             checked = time.monotonic()
-        elif time.monotonic() - checked > 5:
+        elif time.monotonic() - checked > (5 if want[0] else 20):
             checked = time.monotonic()
             if not system.intact():
                 log("règles modifiées, remise en place")
                 system.enforce(want)
+    daily.save()
     system.clear()
     SOCK.unlink(missing_ok=True)
 
 
+def ask(op):
+    """Une demande au garde en service, faite avec les droits système."""
+    with socket.socket(socket.AF_UNIX) as c:
+        c.settimeout(5)
+        c.connect(str(SOCK))
+        c.sendall(json.dumps([op, {}]).encode() + b"\n")
+        msg = json.loads(c.makefile("rb").readline() or b"{}")
+    if "ok" not in msg:
+        print(msg.get("error", "Garde muet."), file=sys.stderr)
+        return 1
+    print(json.dumps(msg["ok"]["daily"]))
+    return 0
+
+
+def removable():
+    """Le retrait suit la même règle que l'ouverture : cinq saisies d'abord."""
+    if not DAILY.exists():
+        return 0
+    daily = limite.Daily(DAILY)
+    now = daily.now(time.time(), 0, limite.synced())
+    return 0 if daily.opened(now) else 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(
+        {
+            "--code": lambda: ask("code"),  # lancé par pkexec, mot de passe accepté
+            "--status": lambda: ask("status"),
+            "--retirable": removable,
+        }.get("".join(sys.argv[1:]), main)()
+    )

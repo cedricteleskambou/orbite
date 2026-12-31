@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Orbite</vendor>
+  <!-- Le mot de passe est demandé à chaque saisie, sans mémoire de la précédente. -->
+  <action id="io.orbite.garde.code">
+    <description>Débloquer les limites quotidiennes d'Orbite</description>
+    <message>Mot de passe pour une des cinq saisies qui débloquent les réseaux sociaux</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/lib/orbite/code</annotate>
+  </action>
+</policyconfig>

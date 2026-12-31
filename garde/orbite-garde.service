@@ -3,6 +3,7 @@ Description=Garde d'Orbite : blocage des réseaux sociaux sur tout l'ordinateur
 After=network-pre.target systemd-resolved.service ufw.service docker.service
 Wants=systemd-resolved.service
 StartLimitIntervalSec=0
+RefuseManualStop=yes
 
 [Service]
 Type=simple

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lancé par pkexec après la saisie du mot de passe administrateur.
+exec /usr/bin/python3 -I /usr/local/lib/orbite/garde.py --code
