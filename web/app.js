@@ -126,14 +126,17 @@ const titles = [
   ],
   labels = { done: "Terminé", partial: "En partie", retry: "À reprendre" };
 function colors(t) {
+  const light = t.mode ? t.mode === "light" : luminance(t.background || "#121212") > 0.4;
+  // En sombre, Orbite porte sa signature commune avec Android ; en clair, le thème du bureau prime.
+  if (!light)
+    t = { background: "#101420", foreground: "#f4efe3", accent: "#ffbe62", red: "#f28b76", dark_background: "#0b0e18" };
   const bg = t.background || "#121212",
-    light = t.mode ? t.mode === "light" : luminance(bg) > 0.4,
     fallback = light ? "#201f24" : "#f3f3f4",
     // Le texte du thème n'est retenu que s'il reste lisible (AA) sur le fond.
     ink =
       t.foreground && contrast(t.foreground, bg) >= 4.5 ? t.foreground : fallback,
     accent = t.accent || "#e68e0d";
-  let hi = light ? darken(accent, 0.31) : pale(accent, 0.15);
+  let hi = light ? darken(accent, 0.31) : accent;
   // Accent trop proche du fond : on le rapproche du texte jusqu'au seuil 3:1.
   for (let k = 0.15; contrast(hi, bg) < 3 && k <= 0.9; k += 0.15)
     hi = mix(accent, ink, k);
@@ -150,14 +153,12 @@ function colors(t) {
     soft: mix(bg, hi, 0.13),
     on: contrast(hi, black) >= contrast(hi, white) ? black : white,
     warm: t.red || "#d65f5f",
+    glow: light ? hi : "#4a66d0",
   };
-  tints = [
-    hi,
-    palette.warm,
-    t.green || "#ffda82",
-    mix(ink, hi, 0.14),
-    palette.dim,
-  ];
+  // Cinq teintes séparées aussi par la clarté, pour rester distinctes sans la couleur.
+  tints = light
+    ? [hi, palette.warm, t.green || "#3d7f68", mix(ink, hi, 0.45), palette.dim]
+    : [hi, "#8fa8f5", "#f3e6c8", "#4fae9c", "#737a8e"];
   for (let [k, v] of Object.entries(palette))
     document.documentElement.style.setProperty("--" + k, v);
   document.documentElement.style.colorScheme = light ? "light" : "dark";
