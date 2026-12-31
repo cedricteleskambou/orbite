@@ -79,7 +79,7 @@ Le suivi d’activité commence après activation dans **Réglages** et mesure u
 | Interruptions | Une note rapide puis une décision de planification |
 | Limites | Durée quotidienne, nombre d’ouvertures, blocage immédiat, pack réseaux sociaux en un clic et exclusions de sous-domaines (ex. `studio.youtube.com`) |
 | Statistiques | Temps actif, répartition des usages (avec icônes locales y compris Zen) et bilans sur un jour, sept jours ou trente jours |
-| Apparence | Couleurs du thème courant obtenues depuis Omarchy |
+| Apparence | Palette bleu nuit et ambre en mode sombre, couleurs d’Omarchy en mode clair |
 
 Une ouverture correspond à un passage observé vers une application ou un domaine. Le service regroupe les secondes consécutives sur la même source. Les changements plus rapides que l’échantillonnage peuvent lui échapper.
 
