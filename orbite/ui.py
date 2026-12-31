@@ -65,8 +65,10 @@ def run(mode):
         view = WebKit2.WebView.new_with_user_content_manager(manager)
         view.get_settings().set_enable_write_console_messages_to_stdout(smoke)
         bg = Gdk.RGBA()
-        if not bg.parse(theme().get("background", "#121212")):
-            bg.parse("#121212")
+        t = theme()
+        start = {"light": "#ffffff", "dark": "#000000"}.get(t.get("mode"), t.get("background"))
+        if not start or not bg.parse(start):
+            bg.parse("#000000")
         view.set_background_color(bg)
         uri = (ROOT / "web/index.html").as_uri()
 

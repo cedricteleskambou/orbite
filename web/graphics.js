@@ -47,7 +47,7 @@ function plot(el, v) {
     kind,
     W,
     H,
-    palette.hi,
+    palette.time,
     palette.bg,
     kind === "ring" ? v : [days, S.stats.start, S.stats.series],
   ]);
@@ -56,14 +56,9 @@ function plot(el, v) {
   c.width = W * 2;
   c.height = H * 2;
   ctx.scale(2, 2);
-  let { hi, ink, dim, line, rail, plate } = palette,
+  let { yellow, track, ink, dim, line, rail, plate } = palette,
     colors = tints,
     tau = 2 * Math.PI;
-  const grad = (a, b, x, y, arr) => {
-    let g = ctx.createLinearGradient(a, b, x, y);
-    arr.forEach((s, i) => g.addColorStop(i / (arr.length - 1), s));
-    return g;
-  };
   function path(points, fill, stroke, width = 1) {
     ctx.beginPath();
     points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -120,14 +115,14 @@ function plot(el, v) {
         i % 5 ? rail : dim,
       );
     }
-    stroke(0, tau, r, rail, w);
+    stroke(0, tau, r, track, w + 3);
     stroke(0, tau, r - w / 2 - 6, line, 1);
     const gap = v.length > 1 ? 1.2 / r : 0;
     let ang = start;
     const parts = v.map((q, i) => {
       const a = ang;
       ang += (tau * q.m) / total;
-      stroke(a + gap, Math.max(a + gap + 0.012, ang - gap), r, colors[i], w, 10);
+      stroke(a + gap, Math.max(a + gap + 0.012, ang - gap), r, colors[i], w);
       return { a, b: ang, q };
     });
     handle((u, h) => {
@@ -172,10 +167,14 @@ function plot(el, v) {
       r = Math.min(7, bar / 2);
     ctx.beginPath();
     ctx.roundRect(x, y, bar, base - y, v ? [r, r, 2, 2] : 1);
-    ctx.fillStyle = v
-      ? grad(x, y, x, base, [i === peak ? mix(hi, ink, 0.45) : hi, mix(plate, hi, 0.38)])
-      : rail;
+    ctx.fillStyle = v ? yellow : rail;
     ctx.fill();
+    // En clair, un trait noir détache le jaune du fond blanc.
+    if (v && palette.time === black) {
+      ctx.strokeStyle = black;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     // La valeur du pic s'écrit au-dessus de sa barre.
     if (v && i === peak)
       label(duration(v), Math.max(left + 22, Math.min(W - 26, x + bar / 2)), y - 7, ink);
@@ -192,8 +191,7 @@ function dial() {
       stage === 4
         ? Math.min(1, elapsed / (minutes * 60))
         : remaining() / (minutes * 60),
-    col = palette.hi,
-    uid = "dial",
+    col = palette.yellow,
     lines = "",
     a = r * 2 * Math.PI;
   for (let i = 0; i < 180; i++) {
@@ -206,7 +204,7 @@ function dial() {
       "V" +
       y2 +
       '" stroke="' +
-      (i < r * 180 ? col : palette.dim) +
+      (i < r * 180 ? palette.time : palette.dim) +
       '" opacity="' +
       (thin ? 0.49 : 0.98) +
       '" stroke-width="' +
@@ -226,41 +224,25 @@ function dial() {
     w +
     '"/>';
   return (
-    '<div class="dial"><svg class="face" viewBox="0 0 400 400" fill="none" aria-hidden="true"><defs><linearGradient id="' +
-    uid +
-    '" x1="0" y1="0" x2="0.75" y2="1"><stop stop-color="' +
-    pale(col, 0.49) +
-    '"/><stop offset=".55" stop-color="' +
-    col +
-    '"/><stop offset="1" stop-color="' +
-    mix(col, "#e8722c", 0.5) +
-    '"/></linearGradient><radialGradient id="f' +
-    uid +
-    '" cy=".2" r=".95"><stop stop-color="' +
-    mix(palette.bg, palette.ink, 0.1) +
-    '"/><stop offset=".55" stop-color="' +
-    palette.bg +
-    '"/><stop offset="1" stop-color="' +
-    mix(palette.bg, col, 0.09) +
-    '"/></radialGradient></defs>' +
+    '<div class="dial"><svg class="face" viewBox="0 0 400 400" fill="none" aria-hidden="true">' +
     circle(196, "none", palette.line, 1) +
     lines +
-    circle(150, "url(#f" + uid + ")", palette.rail, 9) +
+    circle(150, palette.bg, palette.track, 13) +
     '<circle class="progress" cx="200" cy="200" r="150" pathLength="1" stroke-dasharray="' +
     r +
-    ' 1" transform="rotate(-90 200 200)" stroke="url(#' +
-    uid +
-    ')" stroke-width="9" stroke-linecap="round"/>' +
+    ' 1" transform="rotate(-90 200 200)" stroke="' +
+    col +
+    '" stroke-width="8" stroke-linecap="round"/>' +
     circle(134, "none", palette.line, 1) +
     '<circle class="bead" cx="' +
     (200 + 150 * Math.sin(a)) +
     '" cy="' +
     (200 - 150 * Math.cos(a)) +
-    '" r="8" fill="' +
-    palette.ink +
-    '" stroke="' +
+    '" r="9" fill="' +
     col +
-    '" stroke-width="4"/></svg><div class="dialbody"><span class="flex accent">' +
+    '" stroke="' +
+    palette.track +
+    '" stroke-width="3"/></svg><div class="dialbody"><span class="flex accent">' +
     ico(
       stage === 2
         ? "CirclePause"
@@ -291,7 +273,7 @@ function dialUpdate(el) {
     ticks = el.querySelectorAll(".tick");
   if (ticks.length !== 180) return false;
   ticks.forEach((t, i) => {
-    const want = i < r * 180 ? palette.hi : palette.dim;
+    const want = i < r * 180 ? palette.time : palette.dim;
     if (t.getAttribute("stroke") !== want) t.setAttribute("stroke", want);
   });
   const p = el.querySelector(".progress"),
