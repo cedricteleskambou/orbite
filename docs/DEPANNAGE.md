@@ -92,6 +92,10 @@ Si une limite empêche encore le travail, arrêter le service, puis modifier la 
 systemctl --user stop orbite.service
 ```
 
+## Un réseau se ferme avant la fin du travail
+
+Chaque réseau dispose de [15 minutes par jour](GARDE.md#limite-quotidienne), sans réglage ; arrêter Orbite ne rend pas de temps.
+
 ## Limites connues
 
 Avec le [garde système](GARDE.md), les réseaux sociaux restent bloqués dans tous les navigateurs, même si le service Orbite est arrêté. Sans lui, une extension désactivée, une fenêtre privée, un autre navigateur ou l’arrêt du service contournent le blocage. Détails dans le [guide de confidentialité](CONFIDENTIALITE.md).

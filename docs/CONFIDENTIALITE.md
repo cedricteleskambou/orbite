@@ -14,6 +14,8 @@ Le bouton d’effacement des mesures conserve les tâches et les bilans. `make u
 
 Le service écoute sur une socket Unix privée dans le répertoire d’exécution du compte. Un processus du même compte peut lire la base et communiquer avec le service. Orbite conserve la base en clair sur le disque. Le widget peut afficher le titre de la tâche pendant un partage d’écran.
 
+Avec le [garde système](GARDE.md), l’ordinateur lit le nom du site à l’ouverture de chaque connexion chiffrée, jamais son contenu. Il ne garde que le nombre de secondes par réseau social et par jour, pendant huit jours. Le module transmet au service local le nom et le titre des onglets de ces réseaux, sans les enregistrer.
+
 Le formulaire de commentaire écrit le texte dans le fichier privé `feedback.txt` du dossier de données. Si le service reçoit la variable `ORBITE_RETOUR=1`, il transmet le chemin de ce fichier à la commande locale `retour`.
 
 ## Assistant facultatif
