@@ -1,5 +1,6 @@
 // Orbite · pont navigateur. Fichier identique pour Chromium et Firefox/Zen.
 // Seul l'onglet actif de la fenêtre focalisée est transmis ; aucune URL n'est écrite sur disque.
+// Réseaux surveillés : les onglets visibles ou sonores sont signalés (domaine et titre, sans URL).
 "use strict";
 
 const api = globalThis.browser ?? globalThis.chrome;
@@ -155,6 +156,38 @@ function connect() {
   return port;
 }
 
+// Onglets surveillés à l'écran ou audibles, pour le quota quotidien par réseau.
+async function shownTabs() {
+  const watched = policy?.watched;
+  if (!Array.isArray(watched) || !watched.length) return [];
+  const tabs = await api.tabs.query({}).catch(() => []);
+  const shown = [];
+  for (const tab of tabs) {
+    const audible = Boolean(tab.audible && !tab.mutedInfo?.muted);
+    if (tab.incognito || !(tab.active || audible)) continue;
+    if (!watched.some((domain) => allowsRule(domain, tab.url))) continue;
+    shown.push({
+      host: hostnameOf(tab.url),
+      // Pas de demi-paire Unicode en fin de titre tronqué.
+      title: (tab.title || "").slice(0, 60).replace(/[\uD800-\uDBFF]$/, ""),
+      audible,
+      focused: Boolean(
+        tab.active &&
+          focusedWindow !== api.windows.WINDOW_ID_NONE &&
+          tab.windowId === focusedWindow,
+      ),
+    });
+    if (shown.length === 40) break;
+  }
+  return shown;
+}
+
+// Nombre de fenêtres ordinaires : une fenêtre de plus à l'écran est privée ou sans module.
+async function windowCount() {
+  const all = await api.windows.getAll({}).catch(() => []);
+  return all.filter((w) => !w.incognito).length;
+}
+
 // L'hôte répond dans l'ordre : chaque envoi empile son contexte (null si non suivi).
 async function send(payload, tabId, url) {
   const p = connect();
@@ -166,12 +199,16 @@ async function send(payload, tabId, url) {
     browser: await agent(),
     instance: await instance(),
     ...payload,
+    shown: await shownTabs(),
+    windows: await windowCount(),
   };
+  // Aucun await entre l'envoi et l'empilement : l'ordre des réponses en dépend.
   try {
+    if (port !== p) throw new Error("pont fermé pendant la préparation");
     p.postMessage(message);
     queue.push(ctx);
   } catch {
-    if (ctx) pending = null;
+    if (ctx && pending === ctx) pending = null;
   }
 }
 

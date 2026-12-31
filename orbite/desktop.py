@@ -23,6 +23,17 @@ RESTORE_DELAY = 5
 BRIDGE_TTL = 90
 FOCUS_GRACE = 1.5
 
+# Applications de bureau d'un réseau, comptées avec lui.
+SOCIAL_APPS = {
+    "discord": "discord.com",
+    "vesktop": "discord.com",
+    "legcord": "discord.com",
+    "webcord": "discord.com",
+    "freetube": "youtube.com",
+}
+# Fenêtre d'application web : le site figure dans sa classe.
+WEB_APP = re.compile(r"[a-z]+-([a-z0-9.-]+\.[a-z]+)__")
+
 SYSTEM_EXEMPT = {
     "xdg-desktop-portal-gtk",
     "xdg-desktop-portal-hyprland",
@@ -196,6 +207,23 @@ def family(name):
     return ""
 
 
+def shown(raw):
+    """Onglets de réseaux visibles ou audibles transmis par le module."""
+    out = []
+    for x in raw[:40] if isinstance(raw, list) else []:
+        if isinstance(x, dict) and isinstance(x.get("host"), str) and len(x["host"]) < 254:
+            title = x.get("title")
+            out.append(
+                dict(
+                    host=x["host"],
+                    title=title.strip()[:60] if isinstance(title, str) else "",
+                    audible=x.get("audible") is True,
+                    focused=x.get("focused") is True,
+                )
+            )
+    return out
+
+
 def is_self(w):
     # Main window, capture and smoke windows are never focus-blocked.
     name = w.get("class", "").lower()
@@ -228,6 +256,7 @@ class Desktop:
         self.tabs = {}
         self.bridges = {}
         self.hidden_tabs = {}
+        self.shown = {}
         self.active = {}
         self.last_raise = 0
         self.last_status = None
@@ -419,6 +448,7 @@ class Desktop:
                 self.bridges.pop(key, None)
                 self.tabs.pop(key, None)
                 self.hidden_tabs.pop(key, None)
+                self.shown.pop(key, None)
             elif proc_pids:
                 for store in (self.bridges, self.hidden_tabs):
                     for k in [k for k, v in store.items() if proc_pids.intersection(v[2])]:
@@ -436,6 +466,9 @@ class Desktop:
         proc_pids = pids(p)
         label = self.profile(agent, key)
         self.bridges[key] = (mono, agent, proc_pids, label)
+        windows = p.get("windows")
+        windows = windows if type(windows) is int else 0
+        self.shown[key] = (mono, proc_pids, shown(p.get("shown")), windows)
         if p.get("hello"):
             return {"policy": self.e.policy(label)}
         if p.get("hidden"):
@@ -481,6 +514,62 @@ class Desktop:
             self.e.dirty = True
         n = known.index(tag)
         return agent if n == 0 else f"{agent} {n + 1}"
+
+    def witness(self):
+        """Sites affichés ou audibles, pour la limite quotidienne tenue par le garde.
+
+        blind : navigateurs visibles qui ne disent pas tout ce qu'ils montrent (fenêtre
+        privée, module absent) ; le garde se fie alors à leur trafic."""
+        mono = time.monotonic()
+        self.shown = {k: v for k, v in self.shown.items() if mono - v[0] < 5}
+        clients, monitors = hypr("clients"), hypr("monitors")
+        clients = clients if isinstance(clients, list) else []
+        # Un navigateur sans fenêtre, piloté par un script, ne montre rien à personne.
+        drawn = {w.get("pid", 0) for w in clients}
+        rows = [
+            x
+            for _, owners, items, _ in self.shown.values()
+            if not clients or not owners or drawn.intersection(owners)
+            for x in items
+        ]
+        hosts = {x["host"] for x in rows if x["audible"]}
+        if self.idle:
+            return dict(hosts=sorted(hosts), blind=[])
+        hosts |= {x["host"] for x in rows if x["focused"]}
+        spaces = {
+            (m.get(k) or {}).get("id")
+            for m in (monitors if isinstance(monitors, list) else [])
+            for k in ("activeWorkspace", "specialWorkspace")
+        }
+        titles, count, visible = [], {}, set()
+        for w in clients:
+            name, pid = w.get("class", "").lower(), w.get("pid", 0)
+            count[pid] = count.get(pid, 0) + 1
+            if (w.get("workspace") or {}).get("id") not in spaces:
+                continue
+            if name in SOCIAL_APPS:
+                hosts.add(SOCIAL_APPS[name])
+            elif m := WEB_APP.match(name):
+                hosts.add(m[1])
+            if family(name):
+                titles.append(w.get("title", ""))
+                visible.add(pid)
+        hosts |= {
+            x["host"] for x in rows if x["title"] and any(t.startswith(x["title"]) for t in titles)
+        }
+        blind = set()
+        for pid in visible:
+            told = [n for _, owners, _, n in self.shown.values() if pid in owners]
+            if not told or count[pid] > sum(told):
+                blind.add(pid)
+        win = hypr("activewindow")
+        if isinstance(win, dict) and (src := family(win.get("class", ""))):
+            if not any(
+                v[4] and mono - v[0] < 4 and (v[1] == src or win.get("pid") in v[3])
+                for v in self.tabs.values()
+            ):
+                blind.add(win.get("pid", 0))
+        return dict(hosts=sorted(hosts)[:200], blind=sorted(blind))
 
     def protect(self):
         if time.monotonic() - self.last_raise < 0.6:

@@ -68,6 +68,8 @@ BROWSER_CLASSES = {
 # Délai entre la demande d'arrêt et la levée du blocage.
 STOP_WAIT = 600
 
+DAILY_REASON = "15 min atteintes, retour à minuit"
+
 CREATOR_EXCEPTIONS = [
     "studio.youtube.com",
     "business.facebook.com",
@@ -331,6 +333,7 @@ class Engine:
         self.last_block = ("", 0)
         self.dirty = False
         self.policy_version = 1
+        self.daily = {}  # limite quotidienne, tenue et transmise par le garde système
         self._usage_day = ""
         self._usage_cache = {}
 
@@ -668,6 +671,8 @@ class Engine:
         if not target:
             return ""
         name = hostname(target) if kind == "site" else target
+        if kind == "site" and self.spent(name):
+            return DAILY_REASON
         current = self.last is not None and (
             self.last == (kind, name, source)
             if source is not None
@@ -720,6 +725,18 @@ class Engine:
                 return "Hors de la tâche"
         return ""
 
+    def spent(self, name):
+        """Vrai si le temps du jour de ce réseau est épuisé."""
+        d = self.daily
+        return (
+            bool(d)
+            and any(
+                n["id"] in d["blocked"] and any(covers(x, name) for x in n["domains"])
+                for n in d["nets"]
+            )
+            and not any(covers(f, name) for f in d["free"])
+        )
+
     def browser_open(self, source):
         """Session stricte qui autorise le navigateur entier, hors réseaux sociaux."""
         r = self.live
@@ -734,7 +751,13 @@ class Engine:
         now = time.time()
         r = self.live
         usage_cache = self._usage_today() if self.s["settings"]["tracking"] else {}
-        blocked_sites = []
+        nets = self.daily.get("nets", [])
+        blocked_sites = [
+            dict(rule=x, reason=DAILY_REASON, exclude=list(self.daily["free"]))
+            for n in nets
+            if n["id"] in self.daily["blocked"]
+            for x in n["domains"]
+        ]
         exclude_sites = []
         for x in self.s["limits"]:
             if not is_site_rule(x["target"]):
@@ -803,6 +826,7 @@ class Engine:
             blocked_sites=blocked_sites,
             exclude_sites=exclude_sites,
             strict_youtube=strict_youtube,
+            watched=[x for n in nets for x in n["domains"]],
         )
 
     def network(self, now=None):

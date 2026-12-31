@@ -17,6 +17,8 @@ from . import lock as system_lock
 from .core import Engine, clean, day, number
 from .desktop import DATA, RUNTIME, SOCK, Desktop, hypr, hypr_available, is_self, setup, theme
 
+CODE = "/usr/local/lib/orbite/code"
+
 
 def request(action, p=None):
     with socket.socket(socket.AF_UNIX) as c:
@@ -45,6 +47,7 @@ def handle(d, action, p):
             "idleAvailable": bool(d.idler and d.idler.poll() is None),
             "warning": d.warning,
             "guard": bool(d.guard and d.guard.ok),
+            "daily": e.daily,
             "hypr": hypr_available(),
         }
     if action == "apps":
@@ -73,6 +76,18 @@ def handle(d, action, p):
                 )
             except (OSError, subprocess.SubprocessError):
                 pass
+        return True
+    if action == "unlockCode":
+        # Le gestionnaire de services ouvre la fenêtre du mot de passe : ce service n'a pas
+        # le droit de gagner des privilèges. Le garde compte ensuite la saisie.
+        if not Path(CODE).is_file():
+            raise ValueError("Le garde de l’ordinateur n’est pas installé.")
+        subprocess.run(
+            ["systemd-run", "--user", "--collect", "--quiet", "--", "pkexec", CODE],
+            timeout=5,
+            check=True,
+            stdin=subprocess.DEVNULL,
+        )
         return True
     if action == "status":
         return dict(session=e.s["session"], tracking=e.s["settings"]["tracking"])
@@ -126,6 +141,10 @@ def serve():
                     try:
                         d.tick(now - previous, observe=True)
                         d.guard.sync()
+                    except Exception:
+                        traceback.print_exc()
+                    try:
+                        d.guard.watch(d)
                     except Exception:
                         traceback.print_exc()
                     previous = now
@@ -224,7 +243,7 @@ def native():
             data = (
                 {
                     k: raw[k]
-                    for k in ("browser", "instance", "url", "focused", "hidden", "hello")
+                    for k in ("browser", "instance", "url", "focused", "hidden", "hello", "shown", "windows")
                     if k in raw
                 }
                 if isinstance(raw, dict)
