@@ -125,39 +125,30 @@ const titles = [
     "Settings",
   ],
   labels = { done: "Terminé", partial: "En partie", retry: "À reprendre" };
+// Mêmes rôles que sur Android. Bleu : choix et navigation. Rouge : action. Jaune : temps, toujours sur du noir. Vert : terminé.
+const themes = {
+  light: { bg: "#ffffff", ink: "#000000", hi: "#0a4dff", act: "#e60012", yellow: "#ffe500", time: "#000000", track: "#000000", warm: "#d1000f", good: "#007a3d", base: "#f2f2f4", veil: "0%" },
+  dark: { bg: "#000000", ink: "#ffffff", hi: "#4d8dff", act: "#e60012", yellow: "#ffe500", time: "#ffe500", track: "#2a2a2c", warm: "#ff3b47", good: "#2ed573", base: "#000000", veil: "12%" },
+};
 function colors(t) {
-  const bg = t.background || "#121212",
-    light = t.mode ? t.mode === "light" : luminance(bg) > 0.4,
-    fallback = light ? "#201f24" : "#f3f3f4",
-    // Le texte du thème n'est retenu que s'il reste lisible (AA) sur le fond.
-    ink =
-      t.foreground && contrast(t.foreground, bg) >= 4.5 ? t.foreground : fallback,
-    accent = t.accent || "#e68e0d";
-  let hi = light ? darken(accent, 0.31) : pale(accent, 0.15);
-  // Accent trop proche du fond : on le rapproche du texte jusqu'au seuil 3:1.
-  for (let k = 0.15; contrast(hi, bg) < 3 && k <= 0.9; k += 0.15)
-    hi = mix(accent, ink, k);
+  // Le bureau choisit seulement entre clair et sombre.
+  const light = t.mode ? t.mode === "light" : luminance(t.background || "#121212") > 0.4,
+    c = themes[light ? "light" : "dark"],
+    { bg, ink, hi, yellow } = c;
   palette = {
-    bg,
-    ink,
-    hi,
-    base: t.dark_background || mix(bg, black, 0.23),
-    plate: mix(bg, ink, 0.05),
+    ...c,
+    plate: light ? white : mix(bg, ink, 0.07),
     raised: mix(bg, ink, 0.13),
     rail: mix(bg, ink, 0.12),
     line: mix(bg, ink, 0.118),
     dim: mix(bg, ink, 0.67),
     soft: mix(bg, hi, 0.13),
     on: contrast(hi, black) >= contrast(hi, white) ? black : white,
-    warm: t.red || "#d65f5f",
   };
-  tints = [
-    hi,
-    palette.warm,
-    t.green || "#ffda82",
-    mix(ink, hi, 0.14),
-    palette.dim,
-  ];
+  // Les couleurs franches de la palette, dans l’ordre des parts.
+  tints = light
+    ? [yellow, "#0a4dff", "#e60012", "#00a650", palette.dim]
+    : [yellow, "#0a4dff", "#e60012", "#2ed573", "#737378"];
   for (let [k, v] of Object.entries(palette))
     document.documentElement.style.setProperty("--" + k, v);
   document.documentElement.style.colorScheme = light ? "light" : "dark";
@@ -348,7 +339,7 @@ function orbitArc(progress) {
       '" transform="rotate(' +
       5 * i +
       ' 120 120)" stroke="' +
-      (i % 6 ? "var(--dim)" : "var(--hi)") +
+      (i % 6 ? "var(--dim)" : "var(--good)") +
       '" opacity="' +
       (i % 6 ? 0.55 : 1) +
       '"/>';
@@ -357,7 +348,7 @@ function orbitArc(progress) {
     lines +
     '<circle cx="120" cy="120" r="91" fill="none" stroke="var(--rail)" stroke-width="8"/><circle cx="120" cy="120" r="91" fill="none" pathLength="1" stroke-dasharray="' +
     progress +
-    ' 1" stroke="var(--hi)" stroke-linecap="round" stroke-width="8" transform="rotate(-90 120 120)"/></svg>'
+    ' 1" stroke="var(--good)" stroke-linecap="round" stroke-width="8" transform="rotate(-90 120 120)"/></svg>'
   );
 }
 function localDate(ts) {

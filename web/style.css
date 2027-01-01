@@ -7,7 +7,7 @@ html {
 body {
   margin: 0;
   color: var(--ink);
-  background: var(--bg);
+  caret-color: var(--hi);
   font:
     500 14px/1.45 Manrope,
     "Adwaita Sans",
@@ -197,7 +197,6 @@ option {
   min-height: calc(100vh - 47px);
   display: grid;
   grid-template-columns: 200px 1fr;
-  background: var(--bg);
   color: var(--ink);
 }
 aside {
@@ -300,7 +299,7 @@ header h1 {
   height: 100%;
 }
 .ring {
-  height: clamp(232px, 31vh, 350px);
+  height: clamp(240px, 33vh, 360px);
   margin: 0 auto;
 }
 .ring .center {
@@ -311,7 +310,6 @@ header h1 {
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  transform: translateY(-4%);
 }
 .center strong {
   font-size: clamp(23px, 2.3vw, 38px);
@@ -409,7 +407,7 @@ header h1 {
   margin-top: 22px;
 }
 .bars {
-  height: clamp(112px, 17vh, 228px);
+  height: clamp(156px, 23vh, 260px);
   margin-top: 12px;
 }
 .big {
@@ -444,8 +442,8 @@ header h1 {
   border-radius: 6px;
 }
 .primary {
-  background: var(--hi);
-  color: var(--on);
+  background: var(--act);
+  color: #fff;
   padding: 10px 17px;
   border-radius: 9px;
   font-size: 13px;
@@ -1645,7 +1643,7 @@ dialog .sheethead {
     height: 210px;
   }
   .bars {
-    height: 110px;
+    height: 140px;
   }
   .home {
     margin-bottom: 18px;
@@ -1801,6 +1799,83 @@ button.preset:hover:not(:disabled) {
   .nets {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* Verre Orbite : fond noir ou blanc pur, surfaces dépolies. */
+:root {
+  --edge: color-mix(in srgb, var(--ink) 18%, transparent);
+  --lit: inset 0 1px 0 color-mix(in srgb, var(--ink) 10%, transparent);
+  --glass:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.055'/%3E%3C/svg%3E"),
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--ink) var(--veil), transparent),
+      color-mix(in srgb, var(--ink) 1.5%, transparent) 48%,
+      color-mix(in srgb, var(--ink) 3%, transparent)
+    );
+}
+.panel,
+.A .panel,
+.sheet {
+  background: var(--glass);
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  box-shadow:
+    var(--lit),
+    0 22px 44px -26px var(--base);
+}
+.bigmodal .sheet {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.A aside {
+  background: color-mix(in srgb, var(--base) 64%, transparent);
+  border-right-color: var(--edge);
+}
+.tabs,
+.timer .tabs,
+.note form,
+.capture form {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.tabs button.on {
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  box-shadow: var(--lit);
+}
+.nav.on {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hi) 30%, transparent);
+}
+.primary:not(.danger) {
+  box-shadow: 0 12px 26px -14px var(--act);
+}
+.chart > output,
+#toast,
+dialog {
+  border-color: var(--edge);
+  box-shadow:
+    var(--lit),
+    0 20px 48px -20px #000c;
+}
+.chart > output,
+#toast {
+  background: color-mix(in srgb, var(--raised) 80%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+dialog {
+  border-radius: 20px;
+}
+dialog::backdrop {
+  background: color-mix(in srgb, var(--base) 68%, transparent);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+}
+.lockart {
+  background: var(--glass);
+}
+.track {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
 }
 @media (prefers-reduced-motion: reduce) {
   * {
